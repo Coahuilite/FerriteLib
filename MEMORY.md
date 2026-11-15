@@ -50,6 +50,10 @@ evidence scope; historical headings and counts do not select current work or ove
 
 Current development policy: follow RimWorld **1.7** APIs/namespaces without a game minor-build whitelist. Normative tooling/stage boundaries: `docs/openspec/specs/contracts/developer-tools/spec.md`; implementation gaps remain in the specification's linked status page. Historical fixed-input evidence is not a support ceiling.
 
+### Fixed-pair native observation and attribution
+
+The RW 1.6 r5 native pair is FL `a9d9f5f` / US `2b1a215`, not this worktree's later HEAD or dirty source. The later -18 recorder candidate is a separate diagnostic, not a product carrier. Its real -19 report observes same Host/session Repaint position 267,466 → 269,466 over 88 completed passes. This is neither business-click coverage nor performance attribution; the report expressly excludes neutral/caller coverage and performance eligibility. Draw steady-state attribution remains open.
+
 ### 0.9 development line
 
 The authorized line inherits the exact dirty producer-r5-dev-r2 source form; later fixed producers
