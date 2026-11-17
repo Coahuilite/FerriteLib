@@ -110,6 +110,8 @@ ITextMetrics SHALL 保持原两成员。可选环境能力 SHALL 按有效 font 
 ### Requirement: FL08-FULL-FALLBACK 不完整依赖必须完整回退
 在没有下述显式区域完整证明的路径，新定义／roots／reader或owner／度量翻译服务／viewport／布局属性generation、普通 getter 新同步、旧 Measure、未知字体、visibility/width/tab/Repeat成员变化、非叶 dirty、显式 content invalidation、新同步时的 shared-label/Auto-width、变化 MatchContent、高度变化穿过 Fill 或不支持祖先、变化域已有诊断、动态 demand／layout诊断回调 SHALL 保留正确 full path。回退不缩窄合法用法；同同步可复用已验证 enrolled 工作。
 
+whole-root refresh／完整布局与消费者领域投影重建 SHALL 分别判定。消费者在其真实 owner／epoch 和完整领域依赖有效时，可以在完整 root 同步中复用未变纯投影；这不要求改走局部刷新，也不代表旧几何、输入或原生编辑结果已有效。FL 仍按原合同验证当前布局输入并发布相符的有效位置／clip／hit；领域依赖、提交及失效由原消费者负责。本说明不新增旧调用者的通知／Host 前提，不授予未证明的区域更新资格，也不改变正确 full 回退及失败恢复路径。
+
 明确采用的新区域可用完整输入／环境／成员证据及同一 journal 的完整局部传播代替其中已证明闭包的 full，不以触发条件名称一律拒绝区域更新。未映射／未知输入、未证明的约束传播和失败仍回原完整路径；该新选择不缩窄任何旧合法用法，不允许父条件变化后探读旧后代。
 
 #### Scenario: 多根页前根增高、后根子树含 Fill
