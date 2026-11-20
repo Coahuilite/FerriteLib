@@ -20,6 +20,8 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      FERRITE_RETIRE_ROOT: ${{ github.workspace }}/dist/verification/recovery
     # Bound hung runners; elapsed time depends on restore and the actual contract inventory.
     timeout-minutes: 15
     steps:

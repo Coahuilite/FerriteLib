@@ -33,7 +33,7 @@ The no-platform contract project generates the same API value without referencin
 
 Staging and verification preserve superseded outputs and synthetic fixtures. An authorized local run can
 set `FERRITE_RETIRE_ROOT` to its same-volume recovery directory; otherwise the clone or CI runner uses
-its own ignored `dist/recovery`. Each retired item has a `RESTORE-MANIFEST.json` with its old and retained
+its own ignored `dist/recovery`. The existing CI and Release workflows keep runner recoveries under their retained verification logs. Each retired item has a `RESTORE-MANIFEST.json` with its old and retained
 locations. For direct fixture runs, `FERRITE_FIXTURE_ROOT` can select a fresh same-volume scratch directory
 instead of `dist/fixtures`. The complete verifier uses a fresh fixture directory inside its log directory.
 Keep these paths outside the game and out of committed source.

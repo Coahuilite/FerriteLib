@@ -22,6 +22,8 @@ concurrency:
 jobs:
   gates:
     runs-on: windows-latest
+    env:
+      FERRITE_RETIRE_ROOT: ${{ github.workspace }}/dist/verification/recovery
     # A hung runner should burn 10, not the 360 default.
     timeout-minutes: 10
     steps:
