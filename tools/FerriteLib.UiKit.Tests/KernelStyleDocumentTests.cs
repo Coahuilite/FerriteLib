@@ -342,7 +342,7 @@ internal static class KernelStyleDocumentTests
 
     private static void VerifyFileOrigins()
     {
-        string directory = Path.Combine(Path.GetTempPath(), "ferritelib-style-" + Guid.NewGuid().ToString("N"));
+        string directory = VerificationFixture.NewPath("ferritelib-style-");
         Directory.CreateDirectory(directory);
         try
         {
@@ -372,7 +372,7 @@ internal static class KernelStyleDocumentTests
         }
         finally
         {
-            try { Directory.Delete(directory, true); } catch (IOException) { }
+            try { VerificationFixture.Retire(directory); } catch (IOException) { }
         }
     }
 

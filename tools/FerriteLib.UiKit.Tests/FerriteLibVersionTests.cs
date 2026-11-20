@@ -269,7 +269,7 @@ internal static class FerriteLibVersionTests
 
     /// <summary>
     /// The third axis: what the SHIPPED ARTIFACT is called. pack-dev.ps1 and pack-github.ps1 both
-    /// derive the package label and version.txt from csproj &lt;VersionPrefix&gt;, so if that value drifts
+    /// derive the package label and version.txt from evaluated MSBuild &lt;VersionPrefix&gt;, so if that value drifts
     /// from the contract and release axes the published page announces one number while the DLL inside
     /// the zip reports another - and the two gates that exist for the other axes cannot see it, because
     /// neither reads the csproj. This happened on 2026-09-04: the axes moved to 0.2.0 for the UiPopup
@@ -284,34 +284,23 @@ internal static class FerriteLibVersionTests
             throw new Exception("No csproj to read the build axis from: " + projectPath);
         }
 
-        string text = File.ReadAllText(projectPath);
-        string open = "<VersionPrefix>", close = "</VersionPrefix>";
-        int at = text.IndexOf(open, StringComparison.Ordinal);
-        if (at < 0)
-        {
-            throw new Exception("csproj carries no <VersionPrefix>; the packaging label has no source");
-        }
-
-        int from = at + open.Length;
-        int end = text.IndexOf(close, from, StringComparison.Ordinal);
-        if (end < 0)
-        {
-            throw new Exception("csproj <VersionPrefix> is not closed");
-        }
-
-        string label = text.Substring(from, end - from).Trim();
-        // Exactly one occurrence: two means the packaging scripts' first-match selector is picking
-        // arbitrarily between them, which is the same defect class as an unpinned axis.
-        if (CountMatches(text, open) != 1)
-        {
-            throw new Exception(
-                "csproj declares <VersionPrefix> " + CountMatches(text, open)
-                + " times; the packaging label would come from whichever match is read first");
-        }
+        var assembly = typeof(FerriteLib.UiKit.Kernel.FerriteLibVersion).Assembly;
+        var config = (System.Reflection.AssemblyConfigurationAttribute?)Attribute.GetCustomAttribute(
+            assembly, typeof(System.Reflection.AssemblyConfigurationAttribute));
+        if (config == null || string.IsNullOrWhiteSpace(config.Configuration))
+            throw new Exception("Loaded carrier has no build configuration.");
+        using var msbuild = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            "dotnet", "msbuild \"" + projectPath + "\" -nologo -getProperty:VersionPrefix -p:UiKitTarget= -p:Configuration=" + config.Configuration)
+        { UseShellExecute = false, RedirectStandardOutput = true })
+            ?? throw new Exception("Could not evaluate the build axis with MSBuild.");
+        string label = msbuild.StandardOutput.ReadToEnd().Trim();
+        msbuild.WaitForExit();
+        if (msbuild.ExitCode != 0 || string.IsNullOrWhiteSpace(label))
+            throw new Exception("MSBuild did not return a build axis (exit " + msbuild.ExitCode + "): " + label);
 
         if (!Version.TryParse(label, out Version? build))
         {
-            throw new Exception("csproj <VersionPrefix> is not a Version: '" + label + "'");
+            throw new Exception("Evaluated <VersionPrefix> is not a Version: '" + label + "'");
         }
 
         Version api = FerriteLib.UiKit.Kernel.FerriteLibVersion.Api;

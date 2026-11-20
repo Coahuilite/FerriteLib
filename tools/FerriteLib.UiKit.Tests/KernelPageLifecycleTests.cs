@@ -222,7 +222,7 @@ internal static class KernelPageLifecycleTests
     /// </summary>
     private static void VerifyReloadInvariance()
     {
-        string directory = Path.Combine(Path.GetTempPath(), "ferritelib-mvvm-" + Guid.NewGuid().ToString("N"));
+        string directory = VerificationFixture.NewPath("ferritelib-mvvm-");
         Directory.CreateDirectory(directory);
         try
         {
@@ -232,7 +232,7 @@ internal static class KernelPageLifecycleTests
         {
             try
             {
-                Directory.Delete(directory, true);
+                VerificationFixture.Retire(directory);
             }
             catch (IOException)
             {

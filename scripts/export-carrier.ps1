@@ -15,10 +15,13 @@ $buildPath = if ($Target -eq 'RimWorld16') { 'Release/FerriteLib.UiKit.dll' } el
 $source = Join-Path $buildDirectory $buildPath
 if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Build Release before exporting the carrier.' }
 Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Retirement.psm1')
 $metadata = Get-FerritePayloadMetadata -Path $source
 if ($metadata.configuration -ne 'Release') { throw 'The export source must be a Release assembly.' }
-Assert-FerritePayloadTarget -Metadata $metadata -Target $Target
-$game = if ($Target -eq 'RimWorld16') { '1.6' } else { '1.7' }
+$project = Join-Path (Split-Path -Parent $PSScriptRoot) 'Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj'
+$identity = Get-FerriteProjectIdentity -ProjectFile $project -Configuration Release -Target $Target
+Assert-FerritePayloadTarget -Metadata $metadata -Target $Target -Identity $identity
+$game = $identity.FerriteGameVersion
 $directory = Join-Path $root "$game/Assemblies"
 $null = New-Item -ItemType Directory -Path $directory -Force
 $destination = Join-Path $directory 'FerriteLib.UiKit.dll'
@@ -28,14 +31,17 @@ try {
     $hash = (Get-FileHash -LiteralPath $source).Hash
     if ((Get-FileHash -LiteralPath $candidate).Hash -ne $hash) { throw 'Carrier copy differs from build input.' }
     if (Test-Path -LiteralPath $destination) {
-        [IO.File]::Replace($candidate, $destination, [NullString]::Value)
+        # Keep atomic publication for existing readers, but retain the previous bytes in the same
+        # replace operation. The recovery slot is prepared before touching the live destination.
+        $backup = New-FerriteRecoverySlot -LiteralPath $destination -ProjectRoot $root -Reason 'Previous carrier of an explicit export'
+        [IO.File]::Replace($candidate, $destination, $backup)
     } else {
         [IO.File]::Move($candidate, $destination)
     }
     $pdb = Join-Path $directory 'FerriteLib.UiKit.pdb'
-    if (Test-Path -LiteralPath $pdb) { Remove-Item -LiteralPath $pdb -Force }
+    Move-FerriteRetiredItem -LiteralPath $pdb -ProjectRoot $root -Reason 'Superseded export debug symbols'
     $identity = [Diagnostics.FileVersionInfo]::GetVersionInfo($destination).ProductVersion
     Write-Host "[carrier] identity=$identity sha256=$hash mtime=$((Get-Item -LiteralPath $destination).LastWriteTimeUtc.ToString('o'))"
 } finally {
-    if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Force }
+    Move-FerriteRetiredItem -LiteralPath $candidate -ProjectRoot $root -Reason 'Undelivered export candidate'
 }

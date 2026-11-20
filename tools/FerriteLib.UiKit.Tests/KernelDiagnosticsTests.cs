@@ -39,7 +39,7 @@ internal static class KernelDiagnosticsTests
     public static int RunAll()
     {
         failures = 0;
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-diagnostics-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-diagnostics-");
         Directory.CreateDirectory(sandbox);
 
         // The two probe kinds live in the core scope so every host source in this lane resolves them: the
@@ -74,7 +74,7 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(UiWidgetRegistry.CoreScope, "diag
             UiWidgetRegistry.Clear();
             try
             {
-                Directory.Delete(sandbox, true);
+                VerificationFixture.Retire(sandbox);
             }
             catch (IOException)
             {

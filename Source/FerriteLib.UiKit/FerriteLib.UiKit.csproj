@@ -7,18 +7,17 @@
   <PropertyGroup>
     <TargetFramework Condition="'$(UiKitTarget)' == ''">net472</TargetFramework>
     <TargetFramework Condition="'$(UiKitTarget)' == 'Neutral' Or '$(UiKitTarget)' == 'RimWorld17'">net10.0</TargetFramework>
+    <FerriteCarrierTarget Condition="'$(UiKitTarget)' == ''">RimWorld16</FerriteCarrierTarget>
+    <FerriteCarrierTarget Condition="'$(UiKitTarget)' != ''">$(UiKitTarget)</FerriteCarrierTarget>
+    <FerriteGameVersion Condition="'$(FerriteCarrierTarget)' == 'RimWorld16'">1.6</FerriteGameVersion>
+    <FerriteGameVersion Condition="'$(FerriteCarrierTarget)' == 'RimWorld17'">1.7</FerriteGameVersion>
     <DefineConstants>$(DefineConstants);FER_TOOLS</DefineConstants>
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <AssemblyName>FerriteLib.UiKit</AssemblyName>
     <RootNamespace>FerriteLib.UiKit</RootNamespace>
-    <!-- Third version axis: the BUILD axis. It names the shipped artifact - pack-dev.ps1 reads it for
-         the dev zip label, pack-release.ps1 checks the tag against it - so it must move together with
-         the contract axis (FerriteLibVersion.Api) and the release axis (About.xml <modVersion>).
-         FerriteLibVersionTests locks all three, because a published package whose label contradicts
-         the DLL inside it is invisible to the two gates that only read the other two axes. -->
-    <VersionPrefix>0.9.0</VersionPrefix>
+    <VersionPrefix>$(FerriteVersion)</VersionPrefix>
     <VersionSuffix>dev</VersionSuffix>
     <AssemblyVersion>$(VersionPrefix).0</AssemblyVersion>
     <FileVersion>$(VersionPrefix).0</FileVersion>
@@ -72,13 +71,19 @@
     <Reference Include="Waylith"><HintPath>$(RimWorld17Dir)/Waylith.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <Target Name="RequireLocalRimWorld17" BeforeTargets="ResolveReferences" Condition="'$(UiKitTarget)' == 'RimWorld17'">
-    <Error Condition="!Exists('$(RimWorld17Dir)/Assembly-CSharp.dll') Or !Exists('$(RimWorld17Dir)/UnityStubs.dll')" Text="RimWorld17 requires an explicit local RimWorld17Dir with the chosen build's assemblies. No dependency is downloaded or bundled." />
+    <Error Condition="'$(RimWorld17Dir)' == '' Or !Exists('$(RimWorld17Dir)/Assembly-CSharp.dll')
+                        Or !Exists('$(RimWorld17Dir)/UnityStubs.dll') Or !Exists('$(RimWorld17Dir)/RimWorld.dll')
+                        Or !Exists('$(RimWorld17Dir)/Waylith.dll')"
+           Text="RimWorld17 requires an explicit local RimWorld17Dir containing Assembly-CSharp.dll, UnityStubs.dll, RimWorld.dll and Waylith.dll." />
   </Target>
 
   <PropertyGroup Condition="'$(FerriteTestHooks)' == 'true'">
     <DefineConstants>$(DefineConstants);FER_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="FerriteApiVersion" Value="$(FerriteApiVersion)" />
+    <AssemblyMetadata Include="FerriteCarrierTarget" Value="$(FerriteCarrierTarget)" />
+    <AssemblyMetadata Include="FerriteGameVersion" Value="$(FerriteGameVersion)" Condition="'$(FerriteGameVersion)' != ''" />
     <Compile Remove="obj\**\*.cs" />
     <Compile Remove="Kernel\**\*.cs" />
 <Compile Remove="Adapters\**\*.cs" Condition="'$(UiKitTarget)' == 'Neutral'" />

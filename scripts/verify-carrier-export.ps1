@@ -3,6 +3,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath($ProjectRoot)
 $dist = [IO.Path]::GetFullPath((Join-Path $root 'dist'))
+Import-Module (Join-Path $PSScriptRoot 'Retirement.psm1')
+$previousRecovery = $env:FERRITE_RETIRE_ROOT
+if (-not $previousRecovery) { $env:FERRITE_RETIRE_ROOT = Join-Path $dist 'recovery' }
 $fixture = Join-Path $dist ('.verify-export-' + [guid]::NewGuid().ToString('N'))
 $build = Join-Path $fixture 'dist/build/Release'
 $null = New-Item -ItemType Directory -Path $build -Force
@@ -35,5 +38,6 @@ try {
     if (-not $resolvedFixture.StartsWith($dist + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Fixture cleanup escaped dist.'
     }
-    if (Test-Path -LiteralPath $resolvedFixture) { Remove-Item -LiteralPath $resolvedFixture -Recurse -Force }
+    try { Move-FerriteRetiredItem -LiteralPath $resolvedFixture -ProjectRoot $root -Reason 'Carrier export fixture' }
+    finally { $env:FERRITE_RETIRE_ROOT = $previousRecovery }
 }

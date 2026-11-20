@@ -10,6 +10,7 @@ try {
         $reader = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
         $assembly = $reader.GetAssemblyDefinition()
         $attributes = @{}
+        $identity = @{}
         foreach ($handle in $assembly.GetCustomAttributes()) {
             $attribute = $reader.GetCustomAttribute($handle)
             if ($attribute.Constructor.Kind -ne 'MemberReference') { continue }
@@ -19,6 +20,16 @@ try {
             $type = $reader.GetTypeReference([System.Reflection.Metadata.Ecma335.MetadataTokens]::TypeReferenceHandle(
                 [System.Reflection.Metadata.Ecma335.MetadataTokens]::GetRowNumber($member.Parent)))
             $name = $reader.GetString($type.Namespace) + '.' + $reader.GetString($type.Name)
+            if ($name -eq 'System.Reflection.AssemblyMetadataAttribute') {
+                $blob = $reader.GetBlobReader($attribute.Value)
+                if ($blob.ReadUInt16() -ne 1) { throw 'Invalid carrier metadata encoding.' }
+                $key = $blob.ReadSerializedString()
+                $value = $blob.ReadSerializedString()
+                if ($key -in @('FerriteApiVersion','FerriteCarrierTarget','FerriteGameVersion')) {
+                    $identity.Add($key, $value)
+                }
+                continue
+            }
             if ($name -notin @('System.Reflection.AssemblyConfigurationAttribute',
                 'System.Reflection.AssemblyInformationalVersionAttribute', 'System.Runtime.Versioning.TargetFrameworkAttribute')) { continue }
             $blob = $reader.GetBlobReader($attribute.Value)
@@ -32,6 +43,9 @@ try {
             configuration = $attributes['System.Reflection.AssemblyConfigurationAttribute']
             informationalVersion = $attributes['System.Reflection.AssemblyInformationalVersionAttribute']
             framework = $attributes['System.Runtime.Versioning.TargetFrameworkAttribute']
+            apiVersion = $identity['FerriteApiVersion']
+            carrierTarget = $identity['FerriteCarrierTarget']
+            gameVersion = $identity['FerriteGameVersion']
             references = @(foreach ($handle in $reader.AssemblyReferences) {
                 $reference = $reader.GetAssemblyReference($handle)
                 $reader.GetString($reference.Name)

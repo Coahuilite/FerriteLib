@@ -13,14 +13,17 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath($ProjectRoot)
-$env:TEMP = Join-Path $root 'dist/test-temp'
-$env:TMP = $env:TEMP
-$null = New-Item -ItemType Directory -Force -Path $env:TEMP
 if (-not $LogDirectory) { $LogDirectory = 'dist/verification/' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8) }
 $logs = [IO.Path]::GetFullPath($LogDirectory, $root)
 if (-not $logs.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'dist')) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Verification logs must be under this repository dist/.' }
 if (Test-Path -LiteralPath $logs) { throw "Log directory already exists: $logs" }
 $null = New-Item -ItemType Directory -Path $logs
+$env:FERRITE_FIXTURE_ROOT = Join-Path $logs 'fixtures'
+$null = New-Item -ItemType Directory -Path $env:FERRITE_FIXTURE_ROOT
+$env:TEMP = $env:FERRITE_FIXTURE_ROOT
+$env:TMP = $env:TEMP
+Import-Module (Join-Path $PSScriptRoot 'Retirement.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
 $sourceHead = (& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source identity.' }
 $sourceChanges = @(& git -C $root status --porcelain=v1)
@@ -150,8 +153,9 @@ $null = Invoke-Check 'About.xml identity is present and well-formed' `
         if (-not [Version]::TryParse($normalized, [ref]$parsed)) {
             throw "<modVersion> '$($modVersion.InnerText.Trim())' is not a Version; the game's own parser would flag it"
         }
-        # The contract axis is asserted against this value inside gate 1, where FerriteLibVersion.Api
-        # is actually readable. Here we only prove the release axis is well-formed on its own.
+        $identity = Get-FerriteProjectIdentity -ProjectFile $projectFile -Configuration Release -Target RimWorld16
+        [xml]$loadFolders = Get-Content -LiteralPath (Join-Path $root 'LoadFolders.xml') -Raw
+        Assert-FerriteModMetadata -About $about -LoadFolders $loadFolders -Identity $identity
     }
 
 $null = Invoke-Check -Ready ($releaseBuilt -and $devBuilt) 'runtime-resolvability traps: net472 surface + harness stub surface' `
@@ -203,10 +207,9 @@ $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (depend
             throw "dependency-reality -SelfTest failed (exit $LASTEXITCODE): the shared pattern set is not armed. $selfTest"
         }
 
-        # (2) The scan is tree-sensitive, and the allowlist actually decides. The fixture lives in TEMP
-        # and is removed in the finally, so the repository keeps no fixture and nothing here is written
-        # into a game Mods directory.
-        $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("fl-rulec-" + [guid]::NewGuid().ToString('N'))
+        # (2) The scan is tree-sensitive, and the allowlist actually decides. The fixture uses the
+        # run's own scratch directory and retires with a recovery manifest.
+        $sandbox = New-FerriteFixturePath -ProjectRoot $root -Prefix 'fl-rulec-'
         $sourceRoot = Join-Path $sandbox 'Source'
         $allowlist = Join-Path $sandbox 'ui-chrome-allowlist.txt'
         try {
@@ -243,7 +246,7 @@ $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (depend
             }
         }
         finally {
-            Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+            Move-FerriteRetiredItem -LiteralPath $sandbox -ProjectRoot $root -Reason 'Dependency boundary fixture'
         }
     }
 

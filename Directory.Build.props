@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- Shared build, runtime API, and game metadata axes. Target mappings live in the payload project. -->
+    <FerriteVersion>0.9.0</FerriteVersion>
+    <FerriteApiVersion>0.9.0</FerriteApiVersion>
+    <FerriteSupportedGameVersions>1.6;1.7</FerriteSupportedGameVersions>
+  </PropertyGroup>
+</Project>

@@ -33,9 +33,9 @@ $stageDir = [IO.Path]::GetFullPath($StageDir, $root)
 
 Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
 $releaseVersion = Get-FerriteReleaseVersion -Version $Version
-Assert-FerriteReleaseAxis -ProjectFile $projectFile -BaseVersion $releaseVersion.Base
 $targets = if ($Target -eq 'Dual') { @('RimWorld16', 'RimWorld17') } else { @($Target) }
 foreach ($selected in $targets) {
+    Assert-FerriteReleaseAxis -ProjectFile $projectFile -BaseVersion $releaseVersion.Base -Configuration Release -Target $selected
     $buildPath = if ($selected -eq 'RimWorld16') { 'Release/FerriteLib.UiKit.dll' } else { 'Release/RimWorld17/FerriteLib.UiKit.dll' }
     $commit = Get-FerriteReleaseCommit -Root $root -PayloadDll (Join-Path $buildDirectory $buildPath) -Channel github -AllowDirtyTree:$AllowDirtyTree
 }

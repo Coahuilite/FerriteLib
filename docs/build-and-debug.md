@@ -25,6 +25,19 @@ The old default remains the 1.6 layout; explicit targets use the corresponding o
 Dual archives require matching actual source identities. Stage inputs may be isolated through BuildRoot;
 closed-file, content, licence, configuration and transfer-integrity gates remain. No Node dependency is introduced.
 
+The root `Directory.Build.props` owns the build version, runtime API version and supported game versions.
+The payload project maps those facts to each target. Pack and export entries use the selected project's
+evaluated MSBuild properties and compare them with the DLL metadata. The game-facing `About.xml` and
+`LoadFolders.xml` remain checked-in manifests; update them together with the props when an axis changes.
+The no-platform contract project generates the same API value without referencing game assemblies.
+
+Staging and verification preserve superseded outputs and synthetic fixtures. An authorized local run can
+set `FERRITE_RETIRE_ROOT` to its same-volume recovery directory; otherwise the clone or CI runner uses
+its own ignored `dist/recovery`. Each retired item has a `RESTORE-MANIFEST.json` with its old and retained
+locations. For direct fixture runs, `FERRITE_FIXTURE_ROOT` can select a fresh same-volume scratch directory
+instead of `dist/fixtures`. The complete verifier uses a fresh fixture directory inside its log directory.
+Keep these paths outside the game and out of committed source.
+
 ## Check the affected neutral contract
 
 For a change to this checkout's platform-neutral Kernel, this existing entry compiles and exercises the

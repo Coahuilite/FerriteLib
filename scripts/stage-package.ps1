@@ -24,20 +24,23 @@ $ErrorActionPreference = "Stop"
 # rehearsal could not say which configuration produced its DLL and that had to be read out of the
 # assembly's metadata by hand. Both sibling repositories in this series use this shape.
 #
-# Order is load-bearing: prove the inputs before wiping anything, prove the result after the last
+# Order is load-bearing: prove the inputs before retiring anything, prove the result after the last
 # write. An assertion that runs against a tree that is still about to be rewritten proves nothing
 # about what ships.
 
 $root = [System.IO.Path]::GetFullPath($ProjectRoot)
 $projectFile = Join-Path $root 'Source\FerriteLib.UiKit\FerriteLib.UiKit.csproj'
 $configuration = if ($BuildFlavor -eq 'dev') { 'Dev' } else { 'Release' }
+Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Retirement.psm1')
 $buildDirectory = [IO.Path]::GetFullPath($BuildRoot, $root)
 $targets = if ($Target -eq 'Dual') { @('RimWorld16', 'RimWorld17') } else { @($Target) }
 $payloads = @(foreach ($selected in $targets) {
-    $game = if ($selected -eq 'RimWorld16') { '1.6' } else { '1.7' }
+    $identity = Get-FerriteProjectIdentity -ProjectFile $projectFile -Configuration $configuration -Target $selected
+    $game = $identity.FerriteGameVersion
     $buildPath = if ($selected -eq 'RimWorld16') { "$configuration/FerriteLib.UiKit.dll" } else { "$configuration/RimWorld17/FerriteLib.UiKit.dll" }
     [pscustomobject]@{ Target = $selected; Game = $game; Source = Join-Path $buildDirectory $buildPath
-        Relative = "$game/Assemblies/FerriteLib.UiKit.dll"; Metadata = $null; Hash = '' }
+        Relative = "$game/Assemblies/FerriteLib.UiKit.dll"; Identity = $identity; Metadata = $null; Hash = '' }
 })
 $aboutXml = Join-Path $root 'About\About.xml'
 $loadFolders = Join-Path $root 'LoadFolders.xml'
@@ -67,7 +70,7 @@ $expectedFiles = @(
 # class this repository has been burned by twice.
 $forbiddenContent = @('Defs', 'Patches', 'Languages', 'Sounds', 'Textures', 'ThingSets')
 
-# --- inputs, before anything is deleted ----------------------------------------------------------
+# --- inputs, before any output is retired -------------------------------------------------------
 foreach ($required in (@($projectFile, $aboutXml, $loadFolders, $license) + @($payloads | ForEach-Object { $_.Source }))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Missing packaging input: $required"
@@ -75,20 +78,11 @@ foreach ($required in (@($projectFile, $aboutXml, $loadFolders, $license) + @($p
 }
 [xml] $loadMap = Get-Content -LiteralPath $loadFolders -Raw
 [xml] $about = Get-Content -LiteralPath $aboutXml -Raw
-foreach ($payload in $payloads) {
-    $folders = @($loadMap.SelectNodes("/loadFolders/v$($payload.Game)/li") | ForEach-Object { $_.InnerText.Trim().Trim('/') })
-    if ($payload.Game -notin $folders -or @($folders | Where-Object { $_ -notin @('', $payload.Game) }).Count -ne 0) {
-        throw "Target $($payload.Target) requires only its own $($payload.Game) load root (and optional shared root)."
-    }
-    if ($payload.Game -notin @($about.SelectNodes('/ModMetaData/supportedVersions/li') | ForEach-Object { $_.InnerText.Trim() })) {
-        throw "About.xml does not support the selected target $($payload.Game)."
-    }
-}
-Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
+Assert-FerriteModMetadata -About $about -LoadFolders $loadMap -Identity $payloads[0].Identity
 $releaseBase = ($VersionLabel -replace '^v', '') -replace '[-+].*$', ''
 foreach ($payload in $payloads) {
     $metadata = Get-FerritePayloadMetadata -Path $payload.Source
-    Assert-FerritePayloadTarget -Metadata $metadata -Target $payload.Target
+    Assert-FerritePayloadTarget -Metadata $metadata -Target $payload.Target -Identity $payload.Identity
     if ($metadata.configuration -ne $configuration) {
         throw "Channel '$BuildFlavor' requires a $configuration-configured payload; found '$($metadata.configuration)'."
     }
@@ -110,7 +104,7 @@ if (@($payloads | ForEach-Object { $_.Metadata.informationalVersion } | Select-O
 }
 
 # --- stage from scratch --------------------------------------------------------------------------
-if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+Move-FerriteRetiredItem -LiteralPath $stageDir -ProjectRoot $root -Reason 'Superseded package scratch tree'
 foreach ($payload in $payloads) { $null = New-Item -ItemType Directory -Path (Join-Path $stageDir "$($payload.Game)/Assemblies") -Force }
 $null = New-Item -ItemType Directory -Path (Join-Path $stageDir 'About') -Force
 
@@ -186,7 +180,7 @@ foreach ($payload in $payloads) {
 }
 
 # --- commit: every assertion above passed, so replace the delivered folder now ---------------------
-if (Test-Path -LiteralPath $deliveryDir) { Remove-Item -LiteralPath $deliveryDir -Recurse -Force }
+Move-FerriteRetiredItem -LiteralPath $deliveryDir -ProjectRoot $root -Reason 'Superseded staged package'
 Move-Item -LiteralPath $stageDir -Destination $deliveryDir
 $stageDir = $deliveryDir
 Write-Host "[stage-package] delivered $deliveryDir"
@@ -204,7 +198,7 @@ if ($CreateZip) {
     $commitDate = [DateTimeOffset]::Parse((& git -C $root log -1 --format=%aI)).ToUniversalTime()
     $zipPath = Join-Path (Split-Path -Parent $stageDir) "FerriteLib-$VersionLabel.zip"
     Assert-DistributionPath $zipPath
-    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+    Move-FerriteRetiredItem -LiteralPath $zipPath -ProjectRoot $root -Reason 'Superseded package archive'
 
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem

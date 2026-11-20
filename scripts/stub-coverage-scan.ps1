@@ -481,7 +481,8 @@ if (-not $failed -and -not $SelfTest) {
 
 # -------------------------------------------------------------------------------------------- self-test
 if ($SelfTest) {
-    $fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('fl-stub-coverage-' + [guid]::NewGuid().ToString('N'))
+    Import-Module (Join-Path $PSScriptRoot 'Retirement.psm1')
+    $fixtureRoot = New-FerriteFixturePath -ProjectRoot $root -Prefix 'fl-stub-coverage-'
     New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
     try {
         # Fixture 1: the stub set without Assembly-CSharp. The scan must not only fail, it must name a
@@ -560,7 +561,7 @@ if ($SelfTest) {
             Write-Host '[stub-coverage] OK: the scan is armed and tree-sensitive (4 fixture controls).'
         }
     } finally {
-        Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Move-FerriteRetiredItem -LiteralPath $fixtureRoot -ProjectRoot $root -Reason 'Stub coverage fixture'
     }
 }
 

@@ -8,19 +8,58 @@ function Get-FerriteReleaseVersion {
     [pscustomobject]@{ Base = "$($Matches[1]).$($Matches[2]).$($Matches[3])"; Rc = $Matches[4] }
 }
 
+function Get-FerriteProjectIdentity {
+    param([Parameter(Mandatory)][string] $ProjectFile, [string] $Configuration = 'Release',
+          [ValidateSet('RimWorld16','RimWorld17','Neutral')][string] $Target = 'RimWorld16')
+    $selector = if ($Target -eq 'RimWorld16') { '' } else { $Target }
+    $names = 'VersionPrefix,FerriteApiVersion,FerriteSupportedGameVersions,TargetFramework,FerriteCarrierTarget,FerriteGameVersion,AssemblyVersion,Configuration'
+    $output = @(& dotnet msbuild $ProjectFile -nologo "-getProperty:$names" "-p:Configuration=$Configuration" "-p:UiKitTarget=$selector")
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild identity query failed (exit $LASTEXITCODE): $ProjectFile / $Configuration / $Target" }
+    $identity = ($output -join "`n" | ConvertFrom-Json -AsHashtable).Properties
+    foreach ($key in ($names -split ',')) {
+        if ($key -eq 'FerriteGameVersion' -and $Target -eq 'Neutral') { continue }
+        if ([string]::IsNullOrWhiteSpace($identity[$key])) { throw "MSBuild identity property '$key' is empty: $ProjectFile / $Target" }
+    }
+    if ($identity.FerriteCarrierTarget -ne $Target -or $identity.Configuration -ne $Configuration) {
+        throw "MSBuild did not evaluate the requested configuration/target: $Configuration / $Target."
+    }
+    $identity
+}
+
 function Get-FerriteBuildAxis {
-    param([string] $ProjectFile)
-    [xml] $project = Get-Content -LiteralPath $ProjectFile -Raw
-    $prefix = @($project.SelectNodes('/Project/PropertyGroup/VersionPrefix'))
-    if ($prefix.Count -ne 1) { throw "Expected exactly one <VersionPrefix>, found $($prefix.Count)." }
-    $prefix[0].InnerText.Trim()
+    param([string] $ProjectFile, [string] $Configuration = 'Release',
+          [ValidateSet('RimWorld16','RimWorld17','Neutral')][string] $Target = 'RimWorld16')
+    (Get-FerriteProjectIdentity -ProjectFile $ProjectFile -Configuration $Configuration -Target $Target).VersionPrefix
 }
 
 function Assert-FerriteReleaseAxis {
-    param([string] $ProjectFile, [string] $BaseVersion)
-    $buildAxis = Get-FerriteBuildAxis -ProjectFile $ProjectFile
+    param([string] $ProjectFile, [string] $BaseVersion, [string] $Configuration = 'Release',
+          [ValidateSet('RimWorld16','RimWorld17')][string] $Target = 'RimWorld16')
+    $buildAxis = Get-FerriteBuildAxis -ProjectFile $ProjectFile -Configuration $Configuration -Target $Target
     if ($buildAxis -ne $BaseVersion) {
         throw "Release tag v$BaseVersion does not match the build axis <VersionPrefix>$buildAxis. Bump the axes and rebuild, or retag; do not rename the artifact."
+    }
+}
+
+function Assert-FerriteModMetadata {
+    param([Parameter(Mandatory)][xml] $About, [Parameter(Mandatory)][xml] $LoadFolders,
+          [Parameter(Mandatory)] $Identity)
+    $modVersion = $About.SelectSingleNode('/ModMetaData/modVersion')
+    if (-not $modVersion -or ($modVersion.InnerText.Trim() -replace '[-+].*$', '') -ne $Identity.VersionPrefix) {
+        throw "About.xml <modVersion> does not match evaluated VersionPrefix $($Identity.VersionPrefix)."
+    }
+    $supported = @($Identity.FerriteSupportedGameVersions -split ';')
+    $declared = @($About.SelectNodes('/ModMetaData/supportedVersions/li') | ForEach-Object { $_.InnerText.Trim() })
+    $groups = @($LoadFolders.SelectNodes('/loadFolders/*'))
+    if ((($declared | Sort-Object) -join ';') -ne (($supported | Sort-Object) -join ';') -or
+        (($groups | ForEach-Object { $_.Name } | Sort-Object) -join ';') -ne (($supported | ForEach-Object { "v$_" } | Sort-Object) -join ';')) {
+        throw 'About.xml and LoadFolders.xml must declare exactly the evaluated supported game versions.'
+    }
+    foreach ($game in $supported) {
+        $folders = @($LoadFolders.SelectNodes("/loadFolders/v$game/li") | ForEach-Object { $_.InnerText.Trim().Trim('/') })
+        if ($game -notin $folders -or @($folders | Where-Object { $_ -notin @('', $game) }).Count -ne 0) {
+            throw "Game $game must load only its own root and the optional shared root."
+        }
     }
 }
 
@@ -60,12 +99,23 @@ function Get-FerritePayloadMetadata {
 
 function Assert-FerritePayloadTarget {
     param([Parameter(Mandatory = $true)] $Metadata,
-        [ValidateSet('RimWorld16', 'RimWorld17')][string] $Target)
+        [ValidateSet('RimWorld16', 'RimWorld17')][string] $Target,
+        [Parameter(Mandatory = $true)] $Identity)
+    if ($Metadata.carrierTarget -ne $Target -or $Metadata.gameVersion -ne $Identity.FerriteGameVersion -or
+        $Metadata.apiVersion -ne $Identity.FerriteApiVersion -or $Metadata.version -ne $Identity.AssemblyVersion -or
+        $Metadata.configuration -ne $Identity.Configuration -or
+        ($Metadata.informationalVersion -replace '[-+].*$', '') -ne $Identity.VersionPrefix) {
+        throw "Payload metadata does not match the evaluated project identity for $($Identity.Configuration) / $Target."
+    }
     if ($Metadata.name -ne 'FerriteLib.UiKit') { throw 'The payload must be the FerriteLib.UiKit assembly.' }
     if ($Metadata.informationalVersion -notmatch '\+[0-9a-fA-F]{40}($|[-.])') {
         throw 'The carrier must retain its committed source identity in InformationalVersion.'
     }
-    $framework = if ($Target -eq 'RimWorld16') { '.NETFramework,Version=v4.7.2' } else { '.NETCoreApp,Version=v10.0' }
+    $framework = switch ($Identity.TargetFramework) {
+        'net472' { '.NETFramework,Version=v4.7.2' }
+        'net10.0' { '.NETCoreApp,Version=v10.0' }
+        default { throw "Unrecognized carrier framework: $($Identity.TargetFramework)" }
+    }
     if ($Metadata.framework -ne $framework) {
         throw "Target $Target requires $framework; payload reports '$($Metadata.framework)'."
     }
@@ -78,4 +128,4 @@ function Assert-FerritePayloadTarget {
     if ($Target -eq 'RimWorld16' -and 'UnityStubs' -in $Metadata.references) { throw 'The 1.6 payload cannot use the 1.7 UnityStubs backend.' }
 }
 
-Export-ModuleMember -Function Get-FerriteReleaseVersion, Get-FerriteBuildAxis, Assert-FerriteReleaseAxis, Get-FerriteReleaseCommit, Get-FerritePayloadMetadata, Assert-FerritePayloadTarget
+Export-ModuleMember -Function Get-FerriteReleaseVersion, Get-FerriteProjectIdentity, Get-FerriteBuildAxis, Assert-FerriteReleaseAxis, Get-FerriteReleaseCommit, Get-FerritePayloadMetadata, Assert-FerritePayloadTarget, Assert-FerriteModMetadata

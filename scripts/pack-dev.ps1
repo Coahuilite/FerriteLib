@@ -40,7 +40,7 @@ if (-not $NoBuild) {
 # The label comes from the build axis, exactly like the artifact name in pack-release: one source for
 # the number, or the folder and the DLL inside it can disagree.
 Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
-$label = (Get-FerriteBuildAxis -ProjectFile $projectFile) + '-dev'
+$label = (Get-FerriteBuildAxis -ProjectFile $projectFile -Configuration Dev -Target RimWorld16) + '-dev'
 
 $commit = (& git -C $root rev-parse HEAD).Trim()
 $shortCommit = $commit.Substring(0, 12)

@@ -4,5 +4,17 @@
     <NeutralProductionSource Include="$(MSBuildThisFileDirectory)Kernel\**\*.cs" />
     <Compile Include="@(NeutralProductionSource)" />
   </ItemGroup>
+  <Target Name="GenerateFerriteBuildIdentity" BeforeTargets="CoreCompile">
+    <Error Condition="'$(FerriteApiVersion)' == ''" Text="FerriteApiVersion must be set by the repository build properties." />
+    <PropertyGroup>
+      <_FerriteBuildIdentityFile>$(IntermediateOutputPath)FerriteBuildIdentity.g.cs</_FerriteBuildIdentityFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_FerriteBuildIdentityFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+        Lines="namespace FerriteLib.UiKit.Kernel { internal static class FerriteBuildIdentity { internal const string ApiVersion = &quot;$(FerriteApiVersion)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(_FerriteBuildIdentityFile)" />
+      <FileWrites Include="$(_FerriteBuildIdentityFile)" />
+    </ItemGroup>
+  </Target>
 </Project>
 

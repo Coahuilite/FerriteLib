@@ -100,7 +100,7 @@ internal static class KernelLaneRegistrationTests
     /// </summary>
     private static void VerifyComparisonIsNotVacuous()
     {
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-lane-registration-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-lane-registration-");
         try
         {
             string directory = Path.Combine(sandbox, TestsProjectRelativePath.Replace('/', Path.DirectorySeparatorChar));
@@ -137,7 +137,7 @@ internal static class KernelLaneRegistrationTests
         }
         finally
         {
-            try { Directory.Delete(sandbox, true); } catch (IOException) { }
+            try { VerificationFixture.Retire(sandbox); } catch (IOException) { }
         }
     }
 

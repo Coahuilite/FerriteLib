@@ -195,7 +195,9 @@ $checked = 0
 if ($SelfTest) {
     # A scan that finds nothing because a path moved or a pattern broke is the vacuous-guard failure
     # this repository has been burned by twice, so the tool proves it can fire before it reports clean.
-    $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('fl-depdip-' + [guid]::NewGuid().ToString('N'))
+    $projectRoot = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $projectRoot 'scripts/Retirement.psm1')
+    $sandbox = New-FerriteFixturePath -ProjectRoot $projectRoot -Prefix 'fl-depdip-'
     try {
         New-Item -ItemType Directory -Path $sandbox | Out-Null
         Set-Content -LiteralPath (Join-Path $sandbox 'Planted.cs') -Encoding UTF8 -Value @(
@@ -248,7 +250,7 @@ if ($SelfTest) {
         Write-Host "selftest ok: the source scan finds every planted shape (raw backend, the shared in-world term, the context-free hit overload), ignores comments and refuses the migrated two-argument form"
     }
     finally {
-        Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+        Move-FerriteRetiredItem -LiteralPath $sandbox -ProjectRoot $projectRoot -Reason 'Dependency scanner self-test fixture'
     }
 }
 if ([string]::IsNullOrWhiteSpace($Assembly) -and [string]::IsNullOrWhiteSpace($SourceRoot)) {

@@ -51,7 +51,7 @@ jobs:
           $releaseVersion = Get-FerriteReleaseVersion -Version $tag
           $base = $releaseVersion.Base
           $rc = $releaseVersion.Rc
-          Assert-FerriteReleaseAxis -ProjectFile 'Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj' -BaseVersion $base
+          Assert-FerriteReleaseAxis -ProjectFile 'Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj' -BaseVersion $base -Configuration Release -Target RimWorld16
 
           # 3. Tag the merge commit on main, not a feature branch tip: a release whose commit is not
           #    in main's history is a build of code that is not in the trunk anyone reads.

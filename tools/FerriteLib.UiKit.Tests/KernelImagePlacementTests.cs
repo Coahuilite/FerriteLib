@@ -252,7 +252,7 @@ internal static class KernelImagePlacementTests
     }
     private static void BackgroundDocumentReload(UiPageWindow window, UiBindings bindings)
     {
-        string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fl-background-" + Guid.NewGuid().ToString("N"));
+        string directory = VerificationFixture.NewPath("fl-background-");
         System.IO.Directory.CreateDirectory(directory);
         try
         {
@@ -289,7 +289,7 @@ internal static class KernelImagePlacementTests
             Check(bad != null && bad.Rejected && bad.Reason.Contains("UiImage") && window.Background!.Bind == "first",
                 "document prepare reports invalid background type and keeps accepted background");
         }
-        finally { System.IO.Directory.Delete(directory, recursive: true); }
+        finally { VerificationFixture.Retire(directory); }
     }
     private static void BackgroundGetterFailure()
     {

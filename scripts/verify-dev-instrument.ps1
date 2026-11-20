@@ -267,7 +267,8 @@ foreach ($case in $controlCases) {
 }
 
 # --- the real run ------------------------------------------------------------------------------------
-$log = Join-Path ([System.IO.Path]::GetTempPath()) ("fl-dev-instrument-" + [guid]::NewGuid().ToString('N') + '.log')
+Import-Module (Join-Path $PSScriptRoot 'Retirement.psm1')
+$log = New-FerriteFixturePath -ProjectRoot $root -Prefix 'fl-dev-instrument-' -Suffix '.log'
 if (-not $NoBuild) {
     dotnet build $testsProject -c Dev --no-restore --nologo -m:1 *> $log
     if ($LASTEXITCODE -ne 0) {
@@ -283,7 +284,7 @@ try {
     $output = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
     if ($LogPath) { [IO.File]::WriteAllText([IO.Path]::GetFullPath($LogPath), $output) }
 } finally {
-    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    Move-FerriteRetiredItem -LiteralPath $log -ProjectRoot $root -Reason 'Dev instrument scratch log'
 }
 
 Assert-DevRun -Output $output -ExitCode $code -Label 'the Dev harness run'

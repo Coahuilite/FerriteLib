@@ -36,7 +36,7 @@ internal static class KernelDocumentReloadTests
     internal static int RunCommitBoundaries()
     {
         failures = 0;
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-commit-boundaries-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-commit-boundaries-");
         Directory.CreateDirectory(sandbox);
         Run("Original staging rollback keeps interaction state", () => VerifyRolledBackBatchKeepsInteractionState(sandbox));
         Run("Original shared style preflight/rollback is atomic", () => VerifyStyleBatchAtomicity(sandbox));
@@ -47,7 +47,7 @@ internal static class KernelDocumentReloadTests
     public static int RunAll()
     {
         failures = 0;
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-documents-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-documents-");
         Directory.CreateDirectory(sandbox);
 
         try
@@ -80,7 +80,7 @@ internal static class KernelDocumentReloadTests
         {
             try
             {
-                Directory.Delete(sandbox, true);
+                VerificationFixture.Retire(sandbox);
             }
             catch (IOException)
             {
@@ -943,7 +943,7 @@ internal static class KernelDocumentReloadTests
         Check(HasElement(host.Manifest, "external"), "the external file is the version in force");
 
         int ringBefore = service.Reports.Count;
-        File.Delete(path);
+        VerificationFixture.Retire(path);
         UiReloadReport? missing = service.Reload("m");
         Check(missing != null && missing.Rejected, "a transiently missing file is a failure, not a silent fallback");
         Check(missing != null && missing.Reason.IndexOf("does not exist", StringComparison.Ordinal) >= 0,
@@ -963,7 +963,7 @@ internal static class KernelDocumentReloadTests
         // The sharp edge, pinned: the same file disappearing again after a successful recovery is a NEW
         // event. The recorded failure version is cleared when a version is accepted or found current, so the
         // ring and LastReport move again instead of hiding the second disappearance.
-        File.Delete(path);
+        VerificationFixture.Retire(path);
         UiReloadReport? second = service.Reload("m");
         Check(second != null && second.Rejected && !second.Duplicate,
             "a re-break after a successful recovery is reported as a new failure");

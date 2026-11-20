@@ -96,7 +96,7 @@ internal static class FerriteLibNeutralityTests
     /// </summary>
     private static void VerifyGateIsNotVacuous()
     {
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-neutrality-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-neutrality-");
         try
         {
             // One planted word case-insensitively, one planted prefix case-sensitively.
@@ -144,7 +144,7 @@ internal static class FerriteLibNeutralityTests
         }
         finally
         {
-            try { Directory.Delete(sandbox, true); } catch (IOException) { }
+            try { VerificationFixture.Retire(sandbox); } catch (IOException) { }
         }
     }
 
@@ -164,7 +164,7 @@ internal static class FerriteLibNeutralityTests
     /// </summary>
     private static void VerifyGateScopeIsOneFile()
     {
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-scope-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-scope-");
         try
         {
             // A file bearing the exempt name in a *different* tree must still be scanned, so the
@@ -180,7 +180,7 @@ internal static class FerriteLibNeutralityTests
         }
         finally
         {
-            try { Directory.Delete(sandbox, true); } catch (IOException) { }
+            try { VerificationFixture.Retire(sandbox); } catch (IOException) { }
         }
     }
 

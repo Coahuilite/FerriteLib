@@ -41,7 +41,7 @@ internal static class KernelReloadSchedulingTests
     public static int RunAll()
     {
         failures = 0;
-        string sandbox = Path.Combine(Path.GetTempPath(), "ferritelib-reload-scheduling-" + Guid.NewGuid().ToString("N"));
+        string sandbox = VerificationFixture.NewPath("ferritelib-reload-scheduling-");
         Directory.CreateDirectory(sandbox);
 
         try
@@ -89,7 +89,7 @@ internal static class KernelReloadSchedulingTests
         {
             try
             {
-                Directory.Delete(sandbox, true);
+                VerificationFixture.Retire(sandbox);
             }
             catch (IOException)
             {
@@ -727,7 +727,7 @@ internal static class KernelReloadSchedulingTests
         Check(HasElement(first.Manifest, "external"), "the first host started on the external version");
         first.Dispose();
 
-        File.Delete(path);
+        VerificationFixture.Retire(path);
         UiReloadReport? before = service.LastReport;
         int baseline = service.Reports.Count;
 

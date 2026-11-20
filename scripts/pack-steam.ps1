@@ -22,7 +22,7 @@ $stageDir = [IO.Path]::GetFullPath($StageDir, $root)
 
 Import-Module (Join-Path $PSScriptRoot 'Release.Identity.psm1')
 $releaseVersion = Get-FerriteReleaseVersion -Version $Version
-Assert-FerriteReleaseAxis -ProjectFile $projectFile -BaseVersion $releaseVersion.Base
+Assert-FerriteReleaseAxis -ProjectFile $projectFile -BaseVersion $releaseVersion.Base -Configuration Release -Target RimWorld16
 $commit = Get-FerriteReleaseCommit -Root $root -PayloadDll $payloadDll -Channel steam
 
 $stageArgs = @{

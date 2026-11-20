@@ -88,7 +88,7 @@ internal static class KernelAssemblyTests
             using var host = new UiHost("remove-help", UiLayoutManifest.Parse(beforeXml), bindings, UiTheme.Vanilla, new Metrics(), new Translation());
             using var other = new UiHost("remove-help", UiLayoutManifest.Parse(beforeXml), bindings, UiTheme.Vanilla, new Metrics(), new Translation());
             using var service = new UiDocumentService(autoWatch: false);
-            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fl08-help-seal-" + Guid.NewGuid().ToString("N") + ".xml");
+            string path = VerificationFixture.NewPath("fl08-help-seal-", ".xml");
             try
             {
                 if (batch)
@@ -138,7 +138,7 @@ internal static class KernelAssemblyTests
                 NativeFixture.DrawFrame(host, new UiLayoutRect(0, 0, 300, 600));
                 Check(clears == 1 && releases == 2 && writes == 0, "same-version/update/paint does not replay failed release or already-ended owned cleanup");
             }
-            finally { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); }
+            finally { if (System.IO.File.Exists(path)) VerificationFixture.Retire(path); }
         }
     }
     private static UiElementSpec Spec(string id, string kind, params (string Key, string Value)[] attributes)

@@ -92,7 +92,7 @@ internal static class KernelContainmentTests
     }
     private static void VerifyControls()
     {
-        string root=Path.Combine(Path.GetTempPath(),"fl-contained-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        string root=VerificationFixture.NewPath("fl-contained-");Directory.CreateDirectory(root);
         void Plant(string relative,string text){string file=Path.Combine(root,relative);Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,text);}
         try
         {
@@ -107,7 +107,7 @@ internal static class KernelContainmentTests
             Plant("Kernel/Retired.cs","class Retired { void Go() { UiNative.Button(\nF(Rect(0,0))\n); } }");
             if(!ScanRetired(root).Contains("Kernel/Retired.cs"))throw new Exception("Retired bridge escaped through a nested call.");
         }
-        finally{Directory.Delete(root,true);}
+        finally{VerificationFixture.Retire(root);}
     }
     private static string SourceTree()=>Path.Combine(RepoRoot(),"Source","FerriteLib.UiKit");
     private static string RepoRoot()
