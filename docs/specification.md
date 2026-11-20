@@ -78,8 +78,8 @@ Structure／Layout／Semantics／Appearance 是四项平行职责，不是新建
 | S1–S7、合法采用、版本／兼容、模块／新核心正向路线 | [公开作者政策](openspec/specs/policies/public-authoring/spec.md) |
 
 公开等级唯一权威仍是 [API tiers](api-tiers.md)，签名／constants／optional defaults 仍在
-[原位清单](development/0.8/stable-api.txt)。原已导出等级与 Session 范围不变；新区域闭包的 Public-unstable
-决定仅为尚未实施的接口计划，不是已导出 inventory。
+[原位清单](development/0.8/stable-api.txt)。原已导出等级与 Session 范围不变；新区域闭包已导出，等级为 Public-unstable。
+`0.8.x @ f25d827` 已冻结为只读历史回退线；`0.9.x` 同时支持 RimWorld 1.6/net472 与 1.7/net10.0。
 首次公开基线直接教当前用法；旧内部词汇迁移只作历史参照，不是新作者的升级前置步骤。
 
 ## 按读者任务进入
