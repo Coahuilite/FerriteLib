@@ -4,5 +4,7 @@
     <FerriteVersion>0.9.0</FerriteVersion>
     <FerriteApiVersion>0.9.0</FerriteApiVersion>
     <FerriteSupportedGameVersions>1.6;1.7</FerriteSupportedGameVersions>
+    <!-- An isolated build must not glob generated sources from an earlier default build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>
