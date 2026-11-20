@@ -41,6 +41,7 @@ public sealed partial class UiHost : IDisposable
     // host in the batch committed. A rolled-back batch therefore loses nothing the user had not committed.
     private UiLayoutManifest? pendingPrune;
     private bool pendingDocumentCommit;
+    private (object Owner, string DocumentId, DocumentRollback Rollback)? stagedReload;
 
 
 
@@ -408,12 +409,18 @@ public sealed partial class UiHost : IDisposable
     /// tree. <see cref="UiDocumentService.Pump"/> is idempotent, so a consumer that also pumps explicitly
     /// pays nothing for doing so.
     /// </summary>
-    public void BeginFrame()
+    public void BeginFrame() => TryBeginFrame();
+
+    private bool TryBeginFrame()
     {
         regions?.RequireIdle();
         RequireOutsideBudget();
+        if (SessionDisposed) throw new InvalidOperationException("UiSession is disposed; create a new host/session.");
         documentService?.Pump();
+        // A reload can close this Host synchronously before a Session frame ever begins.
+        if (SessionDisposed) return false;
         session.BeginFrame();
+        return !SessionDisposed;
     }
 
     public void EndFrame()
@@ -435,9 +442,10 @@ public sealed partial class UiHost : IDisposable
         if (preparingPreview) throw new InvalidOperationException("Author preparation cannot recursively advance its Host.");
         session.SetFrame(frame, execution);
         bool repaint = frame.Phase == UiFramePhase.Repaint;
-        BeginFrame();
+        bool frameStarted = false;
         try
         {
+            if (!(frameStarted = TryBeginFrame())) return;
             // The engine consumes a pending scroll-target request at the end of its own arrange, by node
             // (task-18): resolution belongs where the entries and the nodes are, so the host does not
             // re-derive it from string-keyed snapshot views.
@@ -463,14 +471,14 @@ public sealed partial class UiHost : IDisposable
             }
             if (!SessionDisposed) Draw(viewport, snapshot);
         }
-        catch (UiRegionSourceFailure)
+        catch (UiRegionSourceFailure) when (frameStarted)
         {
             cycleSnapshot = null; cycleOpen = false;
             session.AbortHitPass();
             if (session.IsActive) engine.DrawRegionRecovery(CreateContext(viewport.Width), viewport);
             session.AbortHitPass();
         }
-        catch (UiReactiveFault failure)
+        catch (UiReactiveFault failure) when (frameStarted)
         {
             if (SessionDisposed) throw;
             // The layout engine restores the complete previous geometry transaction. It is not
@@ -492,7 +500,7 @@ public sealed partial class UiHost : IDisposable
             catch (UiReactiveFault) when (!SessionDisposed) { UiThemeDraw.RecoveryBand(session.Drawing,viewport, theme, failure.Identity); }
             finally { session.AbortHitPass(); }
         }
-        catch
+        catch when (frameStarted)
         {
             cycleSnapshot = null;
             cycleOpen = false;
@@ -502,7 +510,7 @@ public sealed partial class UiHost : IDisposable
         finally
         {
             if (repaint) cycleOpen = false;
-            if (session.IsActive) EndFrame();
+            if (frameStarted && !SessionDisposed) EndFrame();
         }
     }
 
@@ -672,6 +680,9 @@ public sealed partial class UiHost : IDisposable
         cycleSnapshot = null;
         cycleOpen = false;
         lastSuccessfulSnapshot = null;
+        stagedReload = null;
+        pendingPrune = null;
+        pendingDocumentCommit = false;
         previewPreparation = null;
         costSampleProvider = null;
         var failures = new List<Exception>();
@@ -855,6 +866,8 @@ public sealed partial class UiHost : IDisposable
         if (candidate == null) throw new ArgumentNullException(nameof(candidate));
         if (SessionDisposed) throw new ObjectDisposedException(nameof(UiHost));
         ValidateManifest(candidate);
+        if (SessionDisposed) return;
+        WithdrawStagedReload();
         DocumentRollback rollback = CaptureDocumentRollback();
         try
         {
@@ -965,6 +978,7 @@ public sealed partial class UiHost : IDisposable
         // the new definition is committed, never an exception followed by a tree-only "rollback".
         foreach (var failure in cleanupFailures)
             session.ReportCleanupFailure(failure.Context, failure.Error);
+        if (committed && !SessionDisposed) PublishStyleIssues();
     }
 
     /// <summary>
@@ -1063,6 +1077,40 @@ public sealed partial class UiHost : IDisposable
         CopyThemeTokens(theme, rollback.Theme);
     }
 
+    internal void StageReload(object owner, string documentId, UiLayoutManifest? layout, UiStyleDocument? style)
+    {
+        WithdrawStagedReload();
+        stagedReload = (owner, documentId, CaptureDocumentRollback());
+        if (layout != null) CommitLayoutCandidate(layout);
+        else CommitStyleCandidate(style!);
+    }
+
+    internal void WithdrawStagedReload(object? owner = null, string? documentId = null)
+    {
+        if (!stagedReload.HasValue) return;
+        var stage = stagedReload.Value;
+        if (owner != null && !ReferenceEquals(stage.Owner, owner)) return;
+        if (documentId != null && !string.Equals(stage.DocumentId, documentId, StringComparison.Ordinal)) return;
+        stagedReload = null;
+        if (!SessionDisposed) RestoreDocumentRollback(stage.Rollback);
+    }
+
+    internal void SealReload(object owner, string documentId)
+    {
+        if (SessionDisposed || !stagedReload.HasValue) return;
+        var stage = stagedReload.Value;
+        if (!ReferenceEquals(stage.Owner, owner) || !string.Equals(stage.DocumentId, documentId, StringComparison.Ordinal)) return;
+        stagedReload = null;
+        SealDocumentCommit();
+    }
+
+    internal bool UsesDocumentService(UiDocumentService service) => ReferenceEquals(documentService, service);
+
+    internal void DetachDocumentService(UiDocumentService service)
+    {
+        if (UsesDocumentService(service)) documentService = null;
+    }
+
     /// <summary>
     /// Records the service this host's documents come from; called by the service's Attach. A host binds to
     /// one service, so re-binding releases the previous one: leaving the old service holding a host that no
@@ -1083,8 +1131,8 @@ public sealed partial class UiHost : IDisposable
 
     /// <summary>
     /// The non-destructive half of a commit: re-resolve the page level, rebuild the engine over the new
-    /// effective document and republish the appearance issues. It deliberately destroys no interaction
-    /// state - <see cref="SealDocumentCommit"/> owns that, one whole batch later.
+    /// effective document, without external observation or retirement callbacks. Both belong to seal,
+    /// after staging has finished and rollback is no longer allowed for that Host.
     /// </summary>
     private void RebuildTree()
     {
@@ -1103,8 +1151,6 @@ public sealed partial class UiHost : IDisposable
         publishedDocumentIssues = 0;
         publishedResolutionIssues = 0;
         warnedDroppedStyleDocument = false;
-
-        PublishStyleIssues();
     }
 
     /// <summary>Remove only the prior page application; current host declarations stay live.</summary>

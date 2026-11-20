@@ -62,6 +62,7 @@ public sealed class UiDocumentService : IDisposable
     private readonly object gate = new object();
     private readonly Dictionary<string, DocumentState> documents = new(StringComparer.Ordinal);
     private readonly List<Dependency> dependencies = new();
+    private readonly HashSet<DocumentState> activeReloads = new();
     private readonly HashSet<string> pending = new(StringComparer.Ordinal);
     private readonly List<UiReloadReport> reports = new();
     private bool autoWatch;
@@ -282,9 +283,15 @@ public sealed class UiDocumentService : IDisposable
         for (int i = dependencies.Count - 1; i >= 0; i--)
         {
             Dependency dependency = dependencies[i];
+            if (!dependency.Names(documentId)) continue;
+            dependency.Host.WithdrawStagedReload(dependency, documentId);
             if (string.Equals(dependency.LayoutId, documentId, StringComparison.Ordinal)) dependency.LayoutId = null;
             if (string.Equals(dependency.StyleId, documentId, StringComparison.Ordinal)) dependency.StyleId = null;
-            if (dependency.LayoutId == null && dependency.StyleId == null) dependencies.RemoveAt(i);
+            if (dependency.LayoutId == null && dependency.StyleId == null)
+            {
+                dependencies.RemoveAt(i);
+                ClearServiceIfUnbound(dependency.Host);
+            }
         }
 
         return true;
@@ -405,7 +412,8 @@ public sealed class UiDocumentService : IDisposable
             UiReloadReport? report = ReloadCore(documentId, deferTransientFailure: holdTransient);
             if (report == null)
             {
-                ScheduleRetry(documentId, now + policy.RetrySeconds);
+                if (!disposed && documents.ContainsKey(documentId))
+                    ScheduleRetry(documentId, now + policy.RetrySeconds);
                 continue;
             }
 
@@ -514,21 +522,28 @@ public sealed class UiDocumentService : IDisposable
         // The newest valid content as of this instant, before the new host is added to the dependency table:
         // a pending signal is consumed, and content that moved without a signal is detected by version. See
         // RefreshBeforeAttach for the four shapes this defines.
+        if (host.SessionDisposed) return true;
         RefreshBeforeAttach(layoutId);
+        if (host.SessionDisposed) return true;
         RefreshBeforeAttach(styleId);
+        if (host.SessionDisposed) return true;
+        if (disposed || (layout != null && !IsCurrentSource(layoutId!, layout))
+            || (style != null && !IsCurrentSource(styleId!, style))) return false;
 
         bool replacing = dependencies.Exists(dependency => ReferenceEquals(dependency.Host, host));
         if (!replacing && dependencies.Count >= MaxDependencies) return false;
 
-        bool applyLayout = false;
-        bool applyStyle = false;
+        UiLayoutManifest? preparedLayout = null;
+        UiStyleDocument? preparedStyle = null;
         if (layout != null && layout.GoodVersion.Length > 0 && layout.GoodLayout != null)
         {
-            if (host.TryPrepareLayoutCandidate(layout.GoodLayout, out string element, out string reason))
-            {
-                applyLayout = layout.Project == null || host.TryPrepareStyleCandidate(layout.GoodLayout.Styles, out element, out reason);
-            }
-            if (!applyLayout)
+            UiLayoutManifest initialLayout = layout.GoodLayout;
+            bool prepared = host.TryPrepareLayoutCandidate(initialLayout, out string element, out string reason);
+            if (host.SessionDisposed) return true;
+            if (!IsCurrentSource(layoutId!, layout)) return false;
+            if (prepared && (layout.Project == null || host.TryPrepareStyleCandidate(initialLayout.Styles, out element, out reason)))
+                preparedLayout = initialLayout;
+            if (preparedLayout == null)
             {
                 var attachFailure = new UiReloadReport(
                     layout.Source.Id, layout.Source.Kind, layout.Source.Path, layout.GoodVersion,
@@ -540,15 +555,17 @@ public sealed class UiDocumentService : IDisposable
             }
         }
 
+        if (host.SessionDisposed) return true;
+        if (disposed || (style != null && !IsCurrentSource(styleId!, style))) return false;
         // First style application runs the same pre-check as a reload (P4 R5). One file must not mean two
         // different things depending on whether it arrived through Attach or through a later reload, so an
         // unresolvable page level is refused here too: the host keeps its own document and the refusal is
         // reported instead of being silently applied.
-        if (style != null && style.GoodVersion.Length > 0 && style.GoodStyle != null)
+        if (style != null && style.GoodVersion.Length > 0 && style.GoodStyle is UiStyleDocument initialStyle)
         {
-            if (host.TryPrepareStyleCandidate(style.GoodStyle, out string element, out string reason))
+            if (host.TryPrepareStyleCandidate(initialStyle, out string element, out string reason))
             {
-                applyStyle = true;
+                preparedStyle = initialStyle;
             }
             else
             {
@@ -562,18 +579,22 @@ public sealed class UiDocumentService : IDisposable
             }
         }
 
-        if (applyLayout || applyStyle)
+        if (host.SessionDisposed) return true;
+        if (disposed || (layout != null && !IsCurrentSource(layoutId!, layout))
+            || (style != null && !IsCurrentSource(styleId!, style))) return false;
+        host.WithdrawStagedReload();
+        if (preparedLayout != null || preparedStyle != null)
         {
             UiHost.DocumentRollback rollback = host.CaptureDocumentRollback();
             try
             {
-                if (applyLayout) host.CommitLayoutCandidate(layout!.GoodLayout!);
+                if (preparedLayout != null) host.CommitLayoutCandidate(preparedLayout);
                 if (host.SessionDisposed) return true;
-                if (applyStyle) host.CommitStyleCandidate(style!.GoodStyle!);
+                if (preparedStyle != null) host.CommitStyleCandidate(preparedStyle);
             }
             catch
             {
-                host.RestoreDocumentRollback(rollback);
+                if (!host.SessionDisposed) host.RestoreDocumentRollback(rollback);
                 // No dependency or service ownership changed: a failed initial stage does not enroll
                 // this host, and a failed reattach leaves its previous connection intact.
                 throw;
@@ -587,7 +608,7 @@ public sealed class UiDocumentService : IDisposable
         host.AttachDocumentService(this);
         // Only staging is reversible. Register the committed lifetime before fallible retirement;
         // cleanup/reporting must not restore a tree whose old resources have already been released.
-        if (applyLayout || applyStyle) host.SealDocumentCommit();
+        if (preparedLayout != null || preparedStyle != null) host.SealDocumentCommit();
         return true;
     }
 
@@ -600,9 +621,26 @@ public sealed class UiDocumentService : IDisposable
         if (host == null) return;
         for (int i = dependencies.Count - 1; i >= 0; i--)
         {
-            if (ReferenceEquals(dependencies[i].Host, host)) dependencies.RemoveAt(i);
+            Dependency dependency = dependencies[i];
+            if (!ReferenceEquals(dependency.Host, host)) continue;
+            host.WithdrawStagedReload(dependency);
+            dependencies.RemoveAt(i);
         }
+        ClearServiceIfUnbound(host);
     }
+
+    private void ClearServiceIfUnbound(UiHost host)
+    {
+        if (!dependencies.Exists(dependency => ReferenceEquals(dependency.Host, host)))
+            host.DetachDocumentService(this);
+    }
+
+    private bool IsCurrentSource(string id, DocumentState state)
+        => !disposed && documents.TryGetValue(id, out DocumentState? current) && ReferenceEquals(current, state);
+
+    private bool IsCurrentDependency(Dependency dependency, string documentId)
+        => !disposed && !dependency.Host.SessionDisposed && dependency.Host.UsesDocumentService(this)
+            && dependency.Names(documentId) && dependencies.Contains(dependency);
 
     /// <summary>
     /// Reports produced so far, oldest first, capped at <see cref="MaxReports"/>. A snapshot: the caller
@@ -642,13 +680,19 @@ public sealed class UiDocumentService : IDisposable
             schedules.Clear();
         }
 
+        foreach (Dependency dependency in dependencies)
+        {
+            dependency.Host.WithdrawStagedReload(dependency);
+            dependency.Host.DetachDocumentService(this);
+        }
+        dependencies.Clear();
+
         foreach (DocumentState state in documents.Values)
         {
             Unwatch(state);
         }
 
         documents.Clear();
-        dependencies.Clear();
         lock (gate)
         {
             reports.Clear();
@@ -866,7 +910,7 @@ public sealed class UiDocumentService : IDisposable
     private void RefreshBeforeAttach(string? documentId)
     {
         if (documentId == null) return;
-        if (!documents.TryGetValue(documentId, out DocumentState? state)) return;
+        if (!documents.TryGetValue(documentId, out DocumentState? state) || activeReloads.Contains(state)) return;
 
         lock (gate)
         {
@@ -908,24 +952,26 @@ public sealed class UiDocumentService : IDisposable
 
     private UiReloadReport? ReloadCore(string documentId, bool deferTransientFailure = false, Candidate? preRead = null)
     {
-        if (!documents.TryGetValue(documentId, out DocumentState? state)) return null;
+        if (disposed || !documents.TryGetValue(documentId, out DocumentState? state) || !activeReloads.Add(state)) return null;
+        try { return ReloadCandidate(documentId, state, deferTransientFailure, preRead); }
+        finally { activeReloads.Remove(state); }
+    }
 
+    private UiReloadReport? ReloadCandidate(string documentId, DocumentState state, bool deferTransientFailure, Candidate? preRead)
+    {
         var affected = new List<Dependency>();
         for (int i = 0; i < dependencies.Count; i++)
         {
             Dependency dependency = dependencies[i];
-            if (dependency.Host.SessionDisposed) continue;
-            if (string.Equals(dependency.LayoutId, documentId, StringComparison.Ordinal)
-                || string.Equals(dependency.StyleId, documentId, StringComparison.Ordinal))
-            {
+            if (!dependency.Host.SessionDisposed && dependency.Host.UsesDocumentService(this) && dependency.Names(documentId))
                 affected.Add(dependency);
-            }
         }
 
         // The attach freshness probe already read this candidate; reusing it keeps the service's one-read
         // discipline (no second snapshot between the probe and the commit) and avoids re-parsing an unchanged
         // document twice.
         Candidate candidate = preRead ?? ReadCandidate(state);
+        if (!IsCurrentSource(documentId, state)) return null;
         if (candidate.Failure.Length > 0)
         {
             // The scheduler holds a transient read failure for a bounded retry: returning null publishes
@@ -960,135 +1006,134 @@ public sealed class UiDocumentService : IDisposable
             return skipped;
         }
 
-        // Validate the whole batch before committing any of it. A layout candidate is checked against the
-        // host's own creation-time contract, because "it parsed" is not "every affected window can draw
-        // it"; a style candidate is pre-flighted by applying it over a throwaway theme clone, because a
-        // valid style document has no per-host element contract to fail on and the batch rule still has to
-        // hold for it. Every affected dependency goes through this loop, whatever kind it names.
-        string failureElement = "";
-        string failureReason = "";
-        for (int i = 0; i < affected.Count && failureReason.Length == 0; i++)
+        // Validate only the live dependencies in this snapshot. Author Validate can close a Host,
+        // detach it, or replace its dependency (including with another binding to this service).
+        for (int i = 0; i < affected.Count; i++)
         {
             Dependency dependency = affected[i];
+            if (!IsCurrentDependency(dependency, documentId)) continue;
+            UiHost host = dependency.Host;
+            string element = "", reason = "";
+            bool prepared;
             if (string.Equals(dependency.LayoutId, documentId, StringComparison.Ordinal))
             {
-                // No seam in this branch: the only thing that can refuse a layout candidate here is the
-                // host's own creation-time contract, so hollowing that call is observable.
                 UiLayoutManifest? layout = candidate.Layout;
-                if (layout == null)
-                {
-                    failureReason = "the candidate carried no layout document";
-                }
-                else if (!dependency.Host.TryPrepareLayoutCandidate(layout, out failureElement, out failureReason))
-                {
-                    failureReason = "host '" + dependency.Host.Source + "': " + failureReason;
-                }
-                else if (state.Project != null && !dependency.Host.TryPrepareStyleCandidate(layout.Styles, out failureElement, out failureReason))
-                {
-                    failureReason = "host '" + dependency.Host.Source + "': " + failureReason;
-                }
+                prepared = layout != null && host.TryPrepareLayoutCandidate(layout, out element, out reason);
+                if (layout == null) reason = "the candidate carried no layout document";
+                if (!IsCurrentSource(documentId, state)) return null;
+                if (!IsCurrentDependency(dependency, documentId)) continue;
+                if (prepared && state.Project != null)
+                    prepared = host.TryPrepareStyleCandidate(layout!.Styles, out element, out reason);
             }
             else
             {
-                // No seam here either: a style candidate is refused for a real reason (its page level names a
-                // scheme or density the document does not declare), so the lane exercises the real call.
                 UiStyleDocument? style = candidate.Style;
-                if (style == null)
-                {
-                    failureReason = "the candidate carried no style document";
-                }
-                else if (!dependency.Host.TryPrepareStyleCandidate(style, out failureElement, out failureReason))
-                {
-                    failureReason = "host '" + dependency.Host.Source + "': " + failureReason;
-                }
+                prepared = style != null && host.TryPrepareStyleCandidate(style, out element, out reason);
+                if (style == null) reason = "the candidate carried no style document";
+            }
+
+            if (!IsCurrentSource(documentId, state)) return null;
+            if (!IsCurrentDependency(dependency, documentId)) continue;
+            if (!prepared)
+            {
+                UiReloadReport refused = RefuseBatch(state, candidate, element, "host '" + host.Source + "': " + reason, affected.Count);
+                PublishToHosts(affected, refused);
+                return refused;
             }
         }
 
-        if (failureReason.Length > 0)
+        // A new binding to this source used last-good while validation was in progress. Defer the
+        // candidate rather than accepting bytes the new binding has never checked or applied.
+        UiReloadReport DeferChangedBindings()
         {
-            UiReloadReport refused = RefuseBatch(state, candidate, failureElement, failureReason, affected.Count);
-            PublishToHosts(affected, refused);
-            return refused;
+            Signal(documentId);
+            return new UiReloadReport(state.Source.Id, state.Source.Kind, state.Source.Path, candidate.Version,
+                accepted: false, skipped: true, duplicate: false, "",
+                "bindings changed during reload; the current bindings will validate the next attempt", affected.Count, 0);
         }
+        bool HasUnpreparedBinding() => dependencies.Exists(dependency =>
+            !dependency.Host.SessionDisposed && dependency.Names(documentId) && !affected.Contains(dependency));
+        if (HasUnpreparedBinding()) return DeferChangedBindings();
 
-        // Every affected host accepted the candidate, so commit them. A commit cannot fail after validation
-        // today, but it is not trusted either: each host is captured before it is committed, and a failure
-        // anywhere rolls the already-committed hosts back. That is what keeps "no half-updated batch" true
-        // for style documents and for any host that can fail at commit time later. Staging is non-destructive;
-        // the pruning and capture release happen in one seal pass only after the whole batch staged.
-        var applied = new List<AppliedCommit>();
+        var applied = new List<Dependency>();
         int committed = 0;
-        string commitFailure = "";
-        for (int i = 0; i < affected.Count && commitFailure.Length == 0; i++)
-        {
-            Dependency dependency = affected[i];
-            applied.Add(new AppliedCommit(dependency.Host, dependency.Host.CaptureDocumentRollback()));
-            try
-            {
-#if FER_TEST
-                string planted = DocumentCommitFaultOverride?.Invoke(dependency.Host) ?? "";
-                if (planted.Length > 0)
-                {
-                    commitFailure = "host '" + dependency.Host.Source + "': " + planted;
-                    break;
-                }
-
-#endif
-                if (string.Equals(dependency.LayoutId, documentId, StringComparison.Ordinal))
-                {
-                    dependency.Host.CommitLayoutCandidate(candidate.Layout!);
-                }
-                else if (candidate.Style != null)
-                {
-                    dependency.Host.CommitStyleCandidate(candidate.Style);
-                }
-
-                committed++;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                commitFailure = "host '" + dependency.Host.Source + "': the commit threw "
-                    + ex.GetType().Name + ": " + ex.Message;
-            }
-        }
-
-        if (commitFailure.Length > 0)
+        void Withdraw()
         {
             for (int i = applied.Count - 1; i >= 0; i--)
             {
-                applied[i].Host.RestoreDocumentRollback(applied[i].Rollback);
+                Dependency dependency = applied[i];
+                if (IsCurrentDependency(dependency, documentId))
+                    dependency.Host.WithdrawStagedReload(dependency, documentId);
+            }
+        }
+
+        for (int i = 0; i < affected.Count; i++)
+        {
+            Dependency dependency = affected[i];
+            if (!IsCurrentDependency(dependency, documentId)) continue;
+            UiHost host = dependency.Host;
+            string commitFailure = "";
+            try
+            {
+#if FER_TEST
+                string planted = DocumentCommitFaultOverride?.Invoke(host) ?? "";
+                if (!IsCurrentSource(documentId, state)) { Withdraw(); return null; }
+                if (!IsCurrentDependency(dependency, documentId)) continue;
+                if (planted.Length > 0) commitFailure = "host '" + host.Source + "': " + planted;
+                else
+#endif
+                {
+                    applied.Add(dependency);
+                    bool layout = string.Equals(dependency.LayoutId, documentId, StringComparison.Ordinal);
+                    host.StageReload(dependency, documentId, layout ? candidate.Layout : null, layout ? null : candidate.Style);
+                    committed++;
+                }
+            }
+            catch (Exception ex) when (UiObservationBoundary.IsOrdinary(ex))
+            {
+                commitFailure = "host '" + host.Source + "': the commit threw " + ex.GetType().Name + ": " + ex.Message;
             }
 
-            UiReloadReport rolledBack = RefuseBatch(
-                state, candidate, "", commitFailure + "; the whole batch was rolled back", affected.Count);
+            if (commitFailure.Length == 0) continue;
+            Withdraw();
+            if (!IsCurrentSource(documentId, state)) return null;
+            UiReloadReport rolledBack = RefuseBatch(state, candidate, "",
+                commitFailure + "; the whole batch was rolled back", affected.Count);
             PublishToHosts(affected, rolledBack);
             return rolledBack;
         }
 
-        // The whole batch staged, so its destructive half can run. Doing it here - after the last host
-        // committed - is what makes a rolled-back batch a real rollback rather than a tree-only one.
-        // A host disposed between its stage and this pass (a consumer can only do that from the commit
-        // seam, because nothing else runs in between) keeps its staged tree but has no session left:
-        // UiHost.SealDocumentCommit returns without touching it, and its dependency was released by its own
-        // Close. The accepted report's HostsCommitted describes the batch's commit, so it still counts that
-        // host; the service's DependencyCount is the axis that says how many hosts remain attached.
-        for (int i = 0; i < applied.Count; i++)
-        {
-            applied[i].Host.SealDocumentCommit();
-        }
+        if (!IsCurrentSource(documentId, state)) { Withdraw(); return null; }
+        if (HasUnpreparedBinding()) { Withdraw(); return DeferChangedBindings(); }
 
+        // The batch staged. Publish last-good before retirement callbacks can reattach to this source.
+        // Detach/remove withdraw any still-pending stage; a sealed stage can never be restored.
         state.Accept(candidate);
         statusRevision++;
         state.ClearFailedVersion();
+        List<Exception>? sealFailures = null;
+        foreach (Dependency dependency in applied)
+        {
+            if (!IsCurrentSource(documentId, state) || !IsCurrentDependency(dependency, documentId)) continue;
+            try { dependency.Host.SealReload(dependency, documentId); }
+            catch (Exception error) when (UiObservationBoundary.IsOrdinary(error))
+            { (sealFailures ??= new()).Add(error); }
+        }
+
+        // Preserve the report's historical count of successful stages, even when a Host subsequently
+        // closes before its seal. DependencyCount describes the live bindings after callbacks return.
         var accepted = new UiReloadReport(
             state.Source.Id, state.Source.Kind, state.Source.Path, candidate.Version,
             accepted: true, skipped: false, duplicate: false, "",
-            committed == 0
-                ? "accepted; no live host depends on this document yet"
-                : "committed to every affected host",
+            committed == 0 ? "accepted; no live host depends on this document yet" : "committed to every affected host",
             affected.Count, committed);
-        AddReport(accepted);
-        PublishToHosts(affected, accepted);
+        if (IsCurrentSource(documentId, state))
+        {
+            AddReport(accepted);
+            PublishToHosts(affected, accepted);
+        }
+        if (sealFailures != null)
+            throw new AggregateException("Document accepted; one or more Host seals reported a failure.", sealFailures);
         return accepted;
     }
 
@@ -1102,11 +1147,11 @@ public sealed class UiDocumentService : IDisposable
     /// the library's own buffer, not an external callback; unexpected failures must remain visible.
     /// </para>
     /// </summary>
-    private static void PublishToHosts(List<Dependency> hosts, UiReloadReport report)
+    private void PublishToHosts(List<Dependency> hosts, UiReloadReport report)
     {
         for (int i = 0; i < hosts.Count; i++)
         {
-            PublishToHost(hosts[i].Host, report);
+            if (IsCurrentDependency(hosts[i], report.DocumentId)) PublishToHost(hosts[i].Host, report);
         }
     }
 
@@ -1582,20 +1627,9 @@ public sealed class UiDocumentService : IDisposable
         internal string? LayoutId { get; set; }
 
         internal string? StyleId { get; set; }
-    }
 
-    /// <summary>One host's pre-commit state, kept only for the duration of a batch commit.</summary>
-    private readonly struct AppliedCommit
-    {
-        internal AppliedCommit(UiHost host, UiHost.DocumentRollback rollback)
-        {
-            Host = host;
-            Rollback = rollback;
-        }
-
-        internal UiHost Host { get; }
-
-        internal UiHost.DocumentRollback Rollback { get; }
+        internal bool Names(string id) => string.Equals(LayoutId, id, StringComparison.Ordinal)
+            || string.Equals(StyleId, id, StringComparison.Ordinal);
     }
 
     private readonly struct Candidate

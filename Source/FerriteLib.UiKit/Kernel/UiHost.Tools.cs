@@ -125,11 +125,12 @@ public sealed partial class UiHost
         if (!session.IsActive) throw new ObjectDisposedException(nameof(UiHost));
         if (preparingPreview) throw new InvalidOperationException("Author preparation cannot recursively advance its Host.");
         if (session.CurrentExecution != null) throw new InvalidOperationException("A native-owned Host must advance on its actual native callback, not through the headless product entry.");
-        BeginFrame();
+        if (!TryBeginFrame()) return;
         try
         {
             if (!PreparePreview(available)) return;
             MeasureAndArrange(available);
+            if (SessionDisposed) return;
             PumpTools();
             if (session.IsActive && toolOperationAttempted && PreparePreview(available)) MeasureAndArrange(available);
         }
