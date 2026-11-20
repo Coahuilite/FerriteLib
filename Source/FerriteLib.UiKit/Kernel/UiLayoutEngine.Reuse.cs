@@ -79,7 +79,7 @@ internal sealed partial class UiLayoutEngine
     {
         ReleasePipeline();
         contentLayers = null;
-        regionBoxes.Clear(); regionLeaves.Clear(); regionEnvironment = null; Regions = null;
+        ReleaseRegions(); Regions = null;
         layoutScopes.Clear(); textMetricsCache = null; activeLayoutScope = null;
         cachedSnapshot = null; lastEntries = new PageTable<PlacedEntry>(Array.Empty<PlacedEntry>()); widgetInstances.Clear(); repeatStates.Clear();
         materializedRepeats.Clear(); keyNodes.Clear(); committedRevisions.Clear(); candidateRevisions.Clear();
@@ -120,7 +120,11 @@ internal sealed partial class UiLayoutEngine
         {
             throw new InvalidOperationException("Budget measurement failed at '" + node.Path + "' (" + spec.Kind + ").", error);
         }
-        finally { activeLayoutScope = parent; activeUpdateScope = parentId; }
+        finally
+        {
+            activeLayoutScope = ctx.Session.IsActive ? parent : null;
+            activeUpdateScope = ctx.Session.IsActive ? parentId : default;
+        }
     }
     private bool ConsumesAvailableHeight(UiElementSpec spec)
     {
@@ -212,6 +216,7 @@ internal sealed partial class UiLayoutEngine
         { validationRequiresFull = true; return prior?.Height ?? 0; }
 
         UiMeasurement? request = enrolled ? ((IUiMeasureParticipant)widget).CaptureMeasurement(ctx) : null;
+        if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
         if (request == null && enrolled) throw new InvalidOperationException("CaptureMeasurement returned null at " + node.Path + ".");
         UiMeasureInputs inputs = UiTextFonts.MeasureInputs(ctx, request?.Inputs ?? new UiMeasureInputs(usesTextMetrics: true));
         if (prior != null && !ctx.Session.IsTripped(node) && enrolled && UiMeasureValidity.CanReuse(prior.Inputs, inputs, prior.Environment, environment))
@@ -224,6 +229,7 @@ internal sealed partial class UiLayoutEngine
         }
         node.LayoutMeasureCount++;
         float height = request == null ? widget.Measure(ctx) : request.Calculate();
+        if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
         if (float.IsNaN(height) || float.IsInfinity(height)) throw new InvalidOperationException("Measurement must be finite at " + node.Path + ".");
         // Tripped/failing work is never promoted to a reusable result. The session guard owns recovery.
         if (!ctx.Session.IsTripped(node))

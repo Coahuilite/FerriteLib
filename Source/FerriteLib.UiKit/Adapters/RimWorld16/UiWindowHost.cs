@@ -50,6 +50,8 @@ public abstract class UiWindowHost : Window
     private bool activeTarget = true;
     private UiWindowCatalog? catalog;
     private bool displayRequired = true;
+    private bool stackLifetime, stackLifetimeClosed, closingWindow;
+    private int closeVersion;
     /// <summary>Reliable adapter/consumer visibility, distinct from active input target and modality.</summary>
     public bool DisplayRequired => displayRequired;
     public void SetDisplayDemand(bool required)
@@ -335,11 +337,15 @@ public abstract class UiWindowHost : Window
     /// </summary>
     public sealed override void DoWindowContents(Rect inRect)
     {
-        if (!displayRequired) return;
-        ResolvePointerDown();
-        WindowShell.ReopenNative();
+        // InnerWindowOnGUI can reach contents after Cancel/Accept has removed this window.
+        if (!displayRequired || closingWindow || stackLifetimeClosed) return;
+        Shell current = WindowShell;
+        if (!current.TryBeginNativeLifetime()) return;
+        int version = closeVersion;
+        ResolvePointerDown(version);
+        if (!CanContinue(version)) return;
         // The native adapter keeps its original chrome hit/close and late event qualification.
-        WindowShell.Draw(VerseUiExecution.Rect(inRect), new UiFrame(UiFramePhase.None), TextExecution,
+        current.Draw(VerseUiExecution.Rect(inRect), new UiFrame(UiFramePhase.None), TextExecution,
             new UiLayoutPoint(windowRect.x, windowRect.y));
     }
 
@@ -375,12 +381,15 @@ public abstract class UiWindowHost : Window
     /// </summary>
     public override void OnCancelKeyPressed()
     {
-        if (!displayRequired) return;
+        int version = closeVersion;
+        if (!CanContinue(version)) return;
         UiHost? page = host;
-        if(page!=null)page.Session.SetFrame(Execution.CaptureFrame(!IsOpen || Find.WindowStack.GetsInput(this)),TextExecution);
-        if (page != null && page.TryHandleCancel()) return;
+        if (page != null && (!TrySetKeyFrame(version, page) || page.TryHandleCancel())) return;
+        if (!CanContinue(version)) return;
 
-        if (TryHandleUnansweredCancel())
+        bool answered = TryHandleUnansweredCancel();
+        if (!CanContinue(version) || page?.SessionDisposed == true) return;
+        if (answered)
         {
             // The shell consumes on the handler's behalf, because the handler has no other way to: a consumer
             // that keeps raw backend calls out of its own source cannot reach Event.current, and an answered
@@ -418,12 +427,23 @@ public abstract class UiWindowHost : Window
     /// </summary>
     public sealed override void OnAcceptKeyPressed()
     {
-        if (!displayRequired) return;
+        int version = closeVersion;
+        if (!CanContinue(version)) return;
         UiHost? page = host;
-        if(page!=null)page.Session.SetFrame(Execution.CaptureFrame(!IsOpen || Find.WindowStack.GetsInput(this)),TextExecution);
-        if (page != null && page.TryHandleAccept()) return;
+        if (page != null && (!TrySetKeyFrame(version, page) || page.TryHandleAccept())) return;
+        if (CanContinue(version)) base.OnAcceptKeyPressed();
+    }
 
-        base.OnAcceptKeyPressed();
+    private bool CanContinue(int version) => displayRequired && version == closeVersion
+        && !closingWindow && !stackLifetimeClosed && shell?.IsClosed != true;
+
+    private bool TrySetKeyFrame(int version, UiHost page)
+    {
+        if (page.SessionDisposed) return false;
+        UiFrame frame = Execution.CaptureFrame(!IsOpen || Find.WindowStack.GetsInput(this));
+        if (!CanContinue(version) || page.SessionDisposed) return false;
+        page.Session.SetFrame(frame, TextExecution);
+        return true;
     }
 
     /// <summary>
@@ -433,6 +453,9 @@ public abstract class UiWindowHost : Window
     /// </summary>
     public override void PreOpen()
     {
+        stackLifetime = true;
+        stackLifetimeClosed = false;
+        if (!closingWindow) shell?.TryBeginNativeLifetime();
         Vector2? normal = AppliedOptions?.NormalSize;
         if (normal.HasValue)
         {
@@ -477,16 +500,27 @@ public abstract class UiWindowHost : Window
 
     public override void PreClose()
     {
-        // The target is dropped before the page goes away, so no input or capture reaches a closing
-        // window; the catalog then removes the instance for real at PostClose.
-        catalog?.NotifyPreClose(this);
-
-        // Closing disposes the session with the host, so reopening gets a clean retry.
-        try { shell?.Dispose(); }
+        if (closingWindow || stackLifetimeClosed) return;
+        closingWindow = true;
+        closeVersion++;
+        // Block callbacks before deactivating: capture release itself can reenter the window.
+        try
+        {
+            stackLifetimeClosed = stackLifetime || IsOpen;
+            catalog?.NotifyPreClose(this);
+        }
         finally
         {
-            try { Execution.Dispose(); }
-            finally { base.PreClose(); }
+            try { shell?.Dispose(); }
+            finally
+            {
+                try { Execution.Dispose(); }
+                finally
+                {
+                    try { base.PreClose(); }
+                    finally { closingWindow = false; }
+                }
+            }
         }
     }
 
@@ -515,7 +549,7 @@ public abstract class UiWindowHost : Window
     /// where that half is confirmed.
     /// </para>
     /// </summary>
-    private void ResolvePointerDown()
+    private void ResolvePointerDown(int version)
     {
         if (catalog == null || !(Event.current?.type == EventType.MouseDown && Event.current.button == 0))
         {
@@ -525,7 +559,7 @@ public abstract class UiWindowHost : Window
         bool wasActive = activeTarget;
         catalog.NotifyPointerDown(ToWindowSpace((Event.current?.mousePosition ?? default)));
 
-        if (!wasActive && activeTarget)
+        if (!wasActive && activeTarget && CanContinue(version))
         {
             // Consumed so the activating click cannot reach the page this pass: a control drawn while the
             // window was deactivated must not fire from the click that selected the window.

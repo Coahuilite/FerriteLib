@@ -205,7 +205,8 @@ internal sealed partial class UiLayoutEngine
             textMetricsCache = committedText.Copy();
             UiWidgetContext baseContext = ctx.WithMetrics(textMetricsCache);
             if (refreshInputs && !RefreshStructuralInputs(baseContext, journal))
-            { pendingInputValidation = true; return false; }
+            { pendingInputValidation = ctx.Session.IsActive; return false; }
+            if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
             var validationScope = new LayoutScope();
             incrementalValidation = true; conservativeValidation = ordinaryBoundary; validationRequiresFull = false;
             for (int index = 0; index < lastEntries.Count; index++)
@@ -224,7 +225,8 @@ internal sealed partial class UiLayoutEngine
                 UiNode previousNode = ctx.Session.EnterNode(entry.Node);
                 float measured;
                 try { measured = ResolveHeight(entry.Spec, entry.Widget, local, entry.MeasureWidth, entry.Node, null); }
-                finally { ctx.Session.ExitNode(previousNode); activeLayoutScope = previousScope; }
+                finally { ctx.Session.ExitNode(previousNode); activeLayoutScope = ctx.Session.IsActive ? previousScope : null; }
+                if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
                 if (validationRequiresFull) return false;
                 List<LeafMeasure> nextRecords = validationScope.Leaves[entry.Id];
                 if (!ReferenceEquals(nextRecords, records))
@@ -284,7 +286,11 @@ internal sealed partial class UiLayoutEngine
         finally
         {
             activeLayoutScope = null; incrementalValidation = false;
-            if (!committed) { journal.Rollback(); textMetricsCache = committedText; }
+            if (!committed)
+            {
+                journal.Rollback();
+                if (ctx.Session.IsActive) textMetricsCache = committedText;
+            }
         }
     }
     private static bool SameMeasurement(LeafMeasure? before, LeafMeasure? after)

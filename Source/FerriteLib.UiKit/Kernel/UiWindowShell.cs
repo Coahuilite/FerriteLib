@@ -75,22 +75,22 @@ public abstract class UiWindowShell : IDisposable
     public void SetDisplayDemand(bool required)
     {
         displayRequired = required;
-        host?.SetDisplayDemand(required);
-        if (!required)
-        {
-            try { closeExecution?.Release(closeControl); }
-            finally { closeExecution = null; }
-        }
+        try { host?.SetDisplayDemand(required); }
+        finally { if (!displayRequired) ReleaseCloseCapture(); }
     }
 
-    // The retained native Window may be reused after PreClose without another PreOpen. Keep that
-    // original entry condition; isolated preview instances remain terminal after Dispose.
-    internal void ReopenNative()
+    // Only the native adapter can authorize a new lifetime; preview Dispose remains terminal.
+    internal bool TryBeginNativeLifetime()
     {
-        if (!closed || execution != null) return;
+        if (!closed) return true;
+        if (execution != null || releasingHost || disposing) return false;
         closed = false;
         hostCreated = false;
         closeNotified = false;
+        pageUnavailable = false;
+        noticeDueNextFrame = false;
+        LastFailure = null;
+        return true;
     }
 
     /// <summary>The actual page box, in the same local coordinates as the window face.</summary>
@@ -144,31 +144,43 @@ public abstract class UiWindowShell : IDisposable
     protected virtual bool ClosePressed(UiLayoutRect button)
     {
         UiFrame input = frame!;
-        if (closeExecution != null && !ReferenceEquals(closeExecution, Execution))
-        {
-            try { closeExecution.Release(closeControl); }
-            finally { closeExecution = null; }
-        }
-        Execution.PrepareControl(closeControl);
-        bool held = Execution.HasCapture(closeControl);
+        IUiExecution drawing = Execution;
+        if (closeExecution != null && !ReferenceEquals(closeExecution, drawing)) ReleaseCloseCapture();
+        if (closed) return false;
+        drawing.PrepareControl(closeControl);
+        if (closed) return false;
+        bool held = drawing.HasCapture(closeControl);
+        if (closed) return false;
         if (!input.InputAllowed)
         {
-            if (held) Execution.Release(closeControl);
             closeExecution = null;
+            if (held) drawing.Release(closeControl);
             return false;
         }
-        if (input.Phase == UiFramePhase.MouseDown && input.Button == 0 && CloseHovered(button) && Execution.CaptureAvailable)
+        if (input.Phase == UiFramePhase.MouseDown && input.Button == 0 && CloseHovered(button) && !closed && drawing.CaptureAvailable)
         {
-            Execution.Capture(closeControl); closeExecution = Execution;
-            input.Consume(); Execution.ConsumeEvent();
+            if (closed) return false;
+            closeExecution = drawing;
+            drawing.Capture(closeControl);
+            if (closed) return false;
+            input.Consume(); drawing.ConsumeEvent();
         }
         else if (input.Phase == UiFramePhase.MouseUp && input.Button == 0 && held)
         {
-            Execution.Release(closeControl); closeExecution = null;
-            input.Consume(); Execution.ConsumeEvent();
-            return CloseHovered(button);
+            closeExecution = null;
+            drawing.Release(closeControl);
+            if (closed) return false;
+            input.Consume(); drawing.ConsumeEvent();
+            return !closed && CloseHovered(button);
         }
         return false;
+    }
+
+    private void ReleaseCloseCapture()
+    {
+        IUiExecution? drawing = closeExecution;
+        closeExecution = null;
+        drawing?.Release(closeControl);
     }
 
     private void DrawShell(UiLayoutRect face, UiLayoutPoint windowOrigin)
@@ -179,10 +191,13 @@ public abstract class UiWindowShell : IDisposable
         UiLayoutRect titleNow = TitleBandRect(face), closeNow = CloseButtonRect(face);
 #endif
         UiLayoutRect content = ContentRect(face);
-        BeforeDraw(content);
         if (closed) return;
+        BeforeDraw(content);
+        if (closed || !displayRequired) return;
         if (pageUnavailable) { DrawNoticeScoped(content, UiWindowNotice.PageUnavailable); return; }
-        if (!PrerequisiteVerified) { DrawNoticeScoped(content, UiWindowNotice.Prerequisite); return; }
+        bool verified = PrerequisiteVerified;
+        if (closed) return;
+        if (!verified) { DrawNoticeScoped(content, UiWindowNotice.Prerequisite); return; }
         if (noticeDueNextFrame)
         {
             noticeDueNextFrame = false; pageUnavailable = true;
@@ -191,18 +206,23 @@ public abstract class UiWindowShell : IDisposable
         try
         {
             if (host == null) AttachHost(CreateHost());
-            // An attach handler or original owner may close the window synchronously.
-            if (host == null || closed) return;
-            host.DrawFrame(content, CaptureFrame(), Execution);
+            // Locals belong to this pass; callbacks can retire the shell or page before returning.
+            UiHost? page = host;
+            if (closed || page == null || page.SessionDisposed) return;
+            UiFrame input = CaptureFrame();
+            if (closed || page.SessionDisposed) return;
+            page.DrawFrame(content, input, Execution);
 #if FER_DEV || FER_TOOLS
-            using (UiDiagnosticHub.EnterHost(host?.CurrentDiagnostics, TextMetrics))
+            if (closed || page.SessionDisposed) return;
+            using (UiDiagnosticHub.EnterHost(page.CurrentDiagnostics, TextMetrics))
             {
+                if (closed || page.SessionDisposed) return;
                 UiDevGeometryProbe.RecordShellChrome(chromeNow);
                 UiDevGeometryProbe.OutlineShellChrome(Execution, face, titleNow, closeNow);
             }
 #endif
         }
-        catch (Exception error) { RecordDrawFailure(error); }
+        catch (Exception error) when (UiObservationBoundary.IsOrdinary(error)) { RecordDrawFailure(error); }
     }
 
     // Preview adoption transfers its already-created, identical Host; no second tree/factory/advance.
@@ -214,25 +234,57 @@ public abstract class UiWindowShell : IDisposable
     internal void AdoptPreviewHost(UiHost page)
     {
         RequireAvailable();
-        try { AttachHost(page); }
-        catch (Exception error) { RecordDrawFailure(error); throw; }
+        try
+        {
+            AttachHost(page);
+            if (closed) throw new ObjectDisposedException(nameof(UiWindowShell), "The window closed during page attachment.");
+        }
+        catch (Exception error) when (UiObservationBoundary.IsOrdinary(error))
+        {
+            if (!closed) RecordDrawFailure(error);
+            throw;
+        }
     }
     private void AttachHost(UiHost page)
     {
+        if (closed) { page?.Dispose(); return; }
         if (hostCreated) throw new InvalidOperationException("A window shell cannot recreate its page.");
         hostCreated = true;
-        if (closed) { page?.Dispose(); return; }
         host = page ?? throw new InvalidOperationException("The window page factory returned null.");
         // Own before calling metrics/attachments, so failure releases even a partially attached Host.
-        page.AdoptTextMetrics(Metrics, TextMetrics);
+        if (!CanAttach()) return;
+        ITextMetrics metrics = Metrics;
+        if (!CanAttach()) return;
+        ITextMetrics composed = TextMetrics;
+        if (!CanAttach()) return;
+        page.AdoptTextMetrics(metrics, composed);
         page.SetDisplayDemand(displayRequired);
-        HostAttached?.Invoke(page);
+        if (HostAttached is Action<UiHost> attached)
+        {
+            foreach (Action<UiHost> handler in attached.GetInvocationList())
+            {
+                if (!CanAttach()) return;
+                handler(page);
+            }
+        }
+        CanAttach();
+
+        bool CanAttach()
+        {
+            if (closed) return false;
+            if (page.SessionDisposed) throw new ObjectDisposedException(nameof(page), "The page closed during window attachment.");
+            return true;
+        }
     }
     private void RecordDrawFailure(Exception error)
     {
-        noticeDueNextFrame = true; LastFailure = error;
-        host?.PublishWindowFailure(error);
-        ReleaseHost();
+        if (!closed)
+        {
+            noticeDueNextFrame = true; LastFailure = error;
+            try { host?.PublishWindowFailure(error); }
+            finally { ReleaseHost(); }
+        }
+        // An actual callback failure still reaches the original observer, without reviving the page.
         OnDrawFailure(error);
     }
     private void ReleaseHost()
@@ -265,8 +317,8 @@ public abstract class UiWindowShell : IDisposable
         try { ReleaseHost(); }
         finally
         {
-            try { closeExecution?.Release(closeControl); }
-            finally { closeExecution = null; disposing = false; if (!releasingHost) NotifyClosed(); }
+            try { ReleaseCloseCapture(); }
+            finally { disposing = false; if (!releasingHost) NotifyClosed(); }
         }
     }
     private void NotifyClosed()
@@ -321,7 +373,7 @@ public abstract class UiWindowShell : IDisposable
             hovered ? theme[UiPaletteRole.StrongBorder] : theme[UiPaletteRole.Border]);
         DrawShellText(button, CloseText, theme.Styles.Resolve(UiStatusTone.Neutral, hovered ? UiEmphasis.Normal : UiEmphasis.Muted).Text,
             CloseFont, ChromeScope, UiTextAnchor.MiddleCenter);
-        if (ClosePressed(button)) RequestClose();
+        if (!closed && ClosePressed(button) && !closed) RequestClose();
     }
     private void DrawShellText(UiLayoutRect rect, string text, UiColour colour, UiFont font, string path,
         UiTextAnchor anchor = UiTextAnchor.MiddleLeft, bool singleLine = true)

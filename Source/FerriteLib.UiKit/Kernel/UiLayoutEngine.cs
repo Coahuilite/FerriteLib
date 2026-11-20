@@ -184,6 +184,18 @@ internal sealed partial class UiLayoutEngine
             throw new ArgumentNullException(nameof(ctx));
         if (roots == null)
             throw new ArgumentNullException(nameof(roots));
+        try { return ArrangeRootsCore(ctx, available, roots, synchronizeInputs); }
+        finally
+        {
+            // Close already released the committed state. Fault recovery and nested measure scopes
+            // can still be unwinding; discard anything the abandoned pass kept on this engine.
+            if (!ctx.Session.IsActive) ReleaseLayoutCaches();
+        }
+    }
+
+    private UiLayoutSnapshot ArrangeRootsCore(UiWidgetContext ctx, UiLayoutPoint available, IReadOnlyList<UiElementSpec> roots, bool synchronizeInputs)
+    {
+        if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
         refreshInputs = synchronizeInputs;
         regionEnvironment = ctx;
         var priorRegionBoxes = regionBoxes; var priorRegionLeaves = regionLeaves;
@@ -196,6 +208,7 @@ internal sealed partial class UiLayoutEngine
         bool externalContentChanged = cachedSnapshot != null && cachedContentRevision != ctx.Session.ContentRevision;
         try { if (TryIncremental(ctx, available, roots, externalContentChanged, out UiLayoutSnapshot retained)) return retained; }
         catch { ctx.Session.AbortHitPass(); throw; }
+        if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
         // Stable span validation publishes no region-cache writes. Allocate the candidate tables
         // only when a real full transaction needs them, not once per idle synchronization.
         if (Regions != null || regionBoxes.Count != 0 || regionLeaves.Count != 0)
@@ -314,6 +327,7 @@ internal sealed partial class UiLayoutEngine
                 PruneWidgetInstances(ctx.Session);
             }
 
+            if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
             PruneRepeatStates(ctx.Session);
             ClampScrollPositions(ctx.Session, box.Entries);
             ApplyScrollTarget(ctx, box.Entries);
@@ -351,7 +365,7 @@ internal sealed partial class UiLayoutEngine
             freshReads = candidateFreshReads;
             return cachedSnapshot;
         }
-        catch
+        catch when (ctx.Session.IsActive)
         {
             regionBoxes = priorRegionBoxes; regionLeaves = priorRegionLeaves;
             visibleInputs = priorVisibleInputs; widthInputs = priorWidthInputs; tabInputs = priorTabInputs;
@@ -360,6 +374,7 @@ internal sealed partial class UiLayoutEngine
             layoutScopes = priorScopes;
             activeLayoutScope = null;
             restoreArrangement();
+            if (!ctx.Session.IsActive) throw;
             keyNodes.Clear();
             foreach (KeyValuePair<string, List<UiNode>> entry in priorKeys)
                 keyNodes.Add(entry.Key, entry.Value);
@@ -374,7 +389,6 @@ internal sealed partial class UiLayoutEngine
         finally
         {
             candidateFreshReads = null; candidateFreshScalars = null; candidateFreshRepeats = null;
-            if (!ctx.Session.IsActive) ReleaseRegions();
         }
     }
 
@@ -2583,12 +2597,13 @@ internal sealed partial class UiLayoutEngine
         try
         {
             float height = Math.Max(0f, UiSessionGuard.MeasureOrFallback(ctx, node.Path, widget.Kind, node.Path, RecoveryBandHeight, () => MeasureWidgetWithReuse(spec, widget, ctx, node)));
+            if (!ctx.Session.IsActive) throw new ObjectDisposedException(nameof(UiSession));
             node.PresentationFault = display?.Fault;
             node.PresentationUnavailable = false;
             UiDomainDiagnostics.Reactive(ctx.Session, node, "presentation.fault", node.PresentationFault);
             return height;
         }
-        catch (UiReactiveFault failure)
+        catch (UiReactiveFault failure) when (ctx.Session.IsActive)
         {
             node.PresentationFault = failure; node.PresentationUnavailable = true;
             UiDomainDiagnostics.Reactive(ctx.Session, node, "presentation.fault", failure);

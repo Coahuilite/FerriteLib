@@ -48,9 +48,14 @@ public sealed class UiPreviewInstance : IDisposable
             try
             {
                 windowShell.AdoptPreviewHost(host);
-                if (windowShell.IsClosed) throw new ObjectDisposedException(nameof(windowShell), "The window closed during page attachment.");
             }
-            catch { Dispose(); throw; }
+            catch (Exception attachment) when (UiObservationBoundary.IsOrdinary(attachment))
+            {
+                try { Dispose(); }
+                catch (Exception cleanup) when (UiObservationBoundary.IsOrdinary(cleanup))
+                { throw new AggregateException("Preview attachment and cleanup failed.", attachment, cleanup); }
+                throw;
+            }
         }
     }
     public UiHost Host { get; }

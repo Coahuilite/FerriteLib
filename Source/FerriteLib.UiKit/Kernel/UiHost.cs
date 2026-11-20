@@ -20,6 +20,7 @@ public sealed partial class UiHost : IDisposable
     { if (ReferenceEquals(metrics, previous)) metrics = composed; }
     private readonly IUiTranslation translation;
     private readonly UiSession session;
+    private bool closingOrClosed;
 
     // The three fields a document reload swaps. They are not readonly because a host is the thing a
     // reload commits into: the manifest, the resolver built over the effective style document, and the
@@ -173,11 +174,11 @@ public sealed partial class UiHost : IDisposable
     public bool DisplayRequired { get; private set; } = true;
     public void SetDisplayDemand(bool required)
     {
-        if (!session.IsActive) return;
+        if (SessionDisposed) return;
         if (DisplayRequired == required) return;
         DisplayRequired = required;
         session.AbortHitPass();
-        if (!required) session.SuspendDisplayInput();
+        if (!required && !SessionDisposed) session.SuspendDisplayInput();
     }
 
     /// <summary>Reads current model facts and the last committed layout; never arranges or paints.</summary>
@@ -290,8 +291,10 @@ public sealed partial class UiHost : IDisposable
             regionBegan = arrangingRegions != null;
             engine.Regions = arrangingRegions;
             UiLayoutSnapshot snapshot = engine.ArrangeRoots(ctx, available, manifest.Roots, manifest.TieredEvents);
+            if (SessionDisposed) return snapshot;
             regionSuccess = true;
             if (regionBegan) { arrangingRegions!.End(true); regionBegan = false; }
+            if (SessionDisposed) return snapshot;
             LayoutFault = null;
 
             // A region scope is resolved the first time the engine meets it, and that resolution can drop a
@@ -299,6 +302,7 @@ public sealed partial class UiHost : IDisposable
             // arrange that discovered it - is what keeps such a drop from waiting a frame to be visible. On a
             // cached arrangement there is nothing new to publish and the call costs two integer comparisons.
             PublishStyleIssues();
+            if (SessionDisposed) return snapshot;
             lastLayoutRevision = theme.LayoutRevision;
             lastSuccessfulSnapshot = snapshot;
             session.DiagnosticArrangedContentRevision = engine.ArrangedContentRevision;
@@ -448,15 +452,16 @@ public sealed partial class UiHost : IDisposable
             UiLayoutSnapshot snapshot;
             if (reuse) snapshot = cycleSnapshot!;
             else snapshot = SynchronizeCycle(available, viewport);
+            if (SessionDisposed) return;
             PumpTools();
-            if (!session.IsActive) return;
+            if (SessionDisposed) return;
             // A semantic operation may change structure. Pair drawing with the current arrangement.
             if (toolOperationAttempted)
             {
                 if (!PreparePreview(available)) return;
                 snapshot = SynchronizeCycle(available, viewport);
             }
-            Draw(viewport, snapshot);
+            if (!SessionDisposed) Draw(viewport, snapshot);
         }
         catch (UiRegionSourceFailure)
         {
@@ -467,22 +472,24 @@ public sealed partial class UiHost : IDisposable
         }
         catch (UiReactiveFault failure)
         {
+            if (SessionDisposed) throw;
             // The layout engine restores the complete previous geometry transaction. It is not
             // current hit geometry: retain the session/drafts, but publish no partial input pass.
             LayoutFault = failure;
             UiDomainDiagnostics.Reactive(session, null, "layout.fault", failure);
             session.AbortHitPass();
+            if (SessionDisposed) return;
             try
             {
                 if (lastSuccessfulSnapshot != null)
                 {
                     if (regions?.HasAttachments == true) engine.DrawRegionRecovery(CreateContext(viewport.Width), viewport);
                     else Draw(viewport, lastSuccessfulSnapshot);
-                    UiThemeDraw.FailureMarker(session.Drawing,viewport, theme, failure.Identity);
+                    if (!SessionDisposed) UiThemeDraw.FailureMarker(session.Drawing,viewport, theme, failure.Identity);
                 }
                 else UiThemeDraw.RecoveryBand(session.Drawing,viewport, theme, failure.Identity);
             }
-            catch (UiReactiveFault) { UiThemeDraw.RecoveryBand(session.Drawing,viewport, theme, failure.Identity); }
+            catch (UiReactiveFault) when (!SessionDisposed) { UiThemeDraw.RecoveryBand(session.Drawing,viewport, theme, failure.Identity); }
             finally { session.AbortHitPass(); }
         }
         catch
@@ -507,6 +514,7 @@ public sealed partial class UiHost : IDisposable
         // A synchronization reads current inputs; it does not itself announce a change.
         // The engine may retain geometry only after those inputs still validate it.
         UiLayoutSnapshot snapshot = MeasureAndArrange(available);
+        if (SessionDisposed) return snapshot;
         cycleSnapshot = snapshot;
         cycleViewport = viewport;
         cycleOperationRevision = operations;
@@ -553,14 +561,22 @@ public sealed partial class UiHost : IDisposable
     /// </summary>
     public bool TryHandleCancel()
     {
-        if (!session.IsActive || !DisplayRequired) return false;
+        if (SessionDisposed || !DisplayRequired) return false;
+        IUiExecution? execution = session.CurrentExecution;
+        UiFrame input = session.Input;
+        bool StillCurrent() => !SessionDisposed && DisplayRequired
+            && ReferenceEquals(session.CurrentExecution, execution) && ReferenceEquals(session.Input, input);
+        void ConsumeIfCurrent()
+        {
+            if (execution != null && StillCurrent()) session.Controls.ConsumeKeyEvent();
+        }
 
         if (session.ActiveEditState != null && session.Controls.NativeCompositionActive) return true;
 
         if (session.OpenPopupId != null)
         {
             session.ClosePopup();
-            session.Controls.ConsumeKeyEvent();
+            ConsumeIfCurrent();
             return true;
         }
 
@@ -568,7 +584,7 @@ public sealed partial class UiHost : IDisposable
         if (capture.HasValue && session.OwnedHotControlOwner != null)
         {
             session.ReleaseHotControl(capture.Value);
-            session.Controls.ConsumeKeyEvent();
+            ConsumeIfCurrent();
             return true;
         }
 
@@ -576,7 +592,7 @@ public sealed partial class UiHost : IDisposable
         if (edit != null)
         {
             edit.DiscardRequested = true;
-            session.Controls.ConsumeKeyEvent();
+            ConsumeIfCurrent();
             return true;
         }
 
@@ -586,9 +602,12 @@ public sealed partial class UiHost : IDisposable
         {
             string key = node.CancelBind;
             if (key.Length == 0) continue;
-            if (bindings.TryInvokeCommand(key))
+            bool invoked = bindings.TryInvokeCommand(key);
+            // Even a veto can close the owner or replace its input. Never climb the old tree.
+            if (!StillCurrent()) return true;
+            if (invoked)
             {
-                session.Controls.ConsumeKeyEvent();
+                ConsumeIfCurrent();
                 return true;
             }
         }
@@ -604,14 +623,14 @@ public sealed partial class UiHost : IDisposable
     /// </summary>
     public bool TryHandleAccept()
     {
-        if (!session.IsActive || !DisplayRequired) return false;
+        if (SessionDisposed || !DisplayRequired) return false;
 
         UiControlState? edit = session.ActiveEditState;
         if (edit == null) return false;
         if (session.Controls.NativeCompositionActive || session.Controls.NativeMultilineReturn(edit)) return true;
 
         edit.CommitRequested = true;
-        session.Controls.ConsumeKeyEvent();
+        if (session.CurrentExecution != null) session.Controls.ConsumeKeyEvent();
         return true;
     }
 
@@ -648,12 +667,13 @@ public sealed partial class UiHost : IDisposable
 
     public void Close()
     {
+        if (closingOrClosed) return;
+        closingOrClosed = true;
         cycleSnapshot = null;
         cycleOpen = false;
+        lastSuccessfulSnapshot = null;
         previewPreparation = null;
         costSampleProvider = null;
-        toolConnection?.Dispose();
-        toolConnection = null;
         var failures = new List<Exception>();
         void Cleanup(Action action)
         {
@@ -661,9 +681,22 @@ public sealed partial class UiHost : IDisposable
             catch (Exception error) when (UiObservationBoundary.IsOrdinary(error))
             {
                 failures.Add(error);
-                UiDomainDiagnostics.Publish(session.DiagnosticOutput, session, new UiDomainDiagnostic("host.cleanup-failed", UiDiagnosticLevel.Error,
-                    "unknown", error.GetType().Name, "host-closed-release-incomplete", "inspect-original-cleanup-failure"));
+                try
+                {
+                    UiDomainDiagnostics.Publish(session.DiagnosticOutput, session, new UiDomainDiagnostic("host.cleanup-failed", UiDiagnosticLevel.Error,
+                        "unknown", error.GetType().Name, "host-closed-release-incomplete", "inspect-original-cleanup-failure"));
+                }
+                catch (Exception reporting) when (UiObservationBoundary.IsOrdinary(reporting)) { failures.Add(reporting); }
             }
+        }
+        UiToolConnection? connection = toolConnection;
+        if (connection != null)
+        {
+            Cleanup(() =>
+            {
+                try { connection.Dispose(); }
+                finally { DetachTools(connection); }
+            });
         }
         UiBindingPresentation? presentation = reactivePresentation;
         reactivePresentation = null;
@@ -768,8 +801,8 @@ public sealed partial class UiHost : IDisposable
     /// <summary>The style document this host would resolve against right now.</summary>
     internal UiStyleDocument EffectiveStyleDocument => attachedStyleDocument ?? manifest.Styles;
 
-    /// <summary>True once this host's session has been disposed by <see cref="Close"/>.</summary>
-    internal bool SessionDisposed => !session.IsActive;
+    /// <summary>True when this host is closing or its session has been disposed.</summary>
+    internal bool SessionDisposed => closingOrClosed || !session.IsActive;
 
     /// <summary>
     /// True while this host's session owns the IMGUI hot control - the library's own observable model of
@@ -926,7 +959,7 @@ public sealed partial class UiHost : IDisposable
             PruneDetachedState(previous, manifest, cleanupFailures);
         }
 
-        AttemptDocumentCleanup(ReleaseHotControlForReload, "definition committed; capture release failed", cleanupFailures);
+        if (!SessionDisposed) AttemptDocumentCleanup(ReleaseHotControlForReload, "definition committed; capture release failed", cleanupFailures);
         // Like node-owned custom release callbacks, an output withdrawal is cleanup, not a new
         // prepare/stage refusal. Finish every node/capture before reporting it; accepted still means
         // the new definition is committed, never an exception followed by a tree-only "rollback".
@@ -1169,7 +1202,11 @@ public sealed partial class UiHost : IDisposable
             }
         }
         // Snapshot the complete retirement set before the first external callback can close an owner.
-        foreach (UiNode node in doomed) ResetDetachedState(node, failures);
+        foreach (UiNode node in doomed)
+        {
+            if (SessionDisposed) break;
+            ResetDetachedState(node, failures);
+        }
     }
 
     private static void AttemptDocumentCleanup(Action cleanup, string context, List<(string Context, Exception Error)> failures)
@@ -1182,16 +1219,19 @@ public sealed partial class UiHost : IDisposable
     {
         node.RenewMountLifetime();
         AttemptDocumentCleanup(() => Widgets.OptionHelp.Release(node), "definition committed; option output release failed at '" + node.Path + "'", failures);
+        if (SessionDisposed) return;
         node.EditingState = null;
         node.ResetCustomState();
+        if (SessionDisposed) return;
         foreach (KeyValuePair<string, UiControlState> slot in node.ValueStates)
         {
+            if (SessionDisposed) return;
             AttemptDocumentCleanup(() => ResetState(slot.Value), "definition committed; editor release failed at '" + node.Path + "'", failures);
         }
 
         // A scroll position is state too, and it is keyed by the node for exactly this reason: a removed
         // scroll container must not leave a position behind for whatever identity claims that slot next.
-        session.ReleaseScrollPosition(node);
+        if (!SessionDisposed) session.ReleaseScrollPosition(node);
     }
 
     private void ResetState(UiControlState state)

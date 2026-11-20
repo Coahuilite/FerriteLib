@@ -564,11 +564,10 @@ public sealed partial class UiSession : IDisposable
         // identity stays Verse's, which is why only a capture with a recorded element owner is reconciled.
         if (ownedHotControl.HasValue && ownedHotControlOwner != null && !captureOwnerDrawn && !HasPopupOptionCapture)
         {
-            Interactions.End(UiInteractionEnd.Hidden);
-            ReleaseHotControl(ownedHotControl.Value);
+            ReleaseHotControl(ownedHotControl.Value, UiInteractionEnd.Hidden);
         }
 
-        ReconcileInteractionRecords();
+        if (IsActive) ReconcileInteractionRecords();
     }
 
     private bool HasPopupOptionCapture => openPopupId != null && popupCaptureTarget.HasValue
@@ -583,13 +582,13 @@ public sealed partial class UiSession : IDisposable
     internal void EndPopupPass()
     {
         foreach (UiNode node in new List<UiNode>(nodes.Values))
+        {
+            if (!IsActive) return;
             if (node.OptionHelpOwner != null && node.OptionHelpPass != Frame)
                 Widgets.OptionHelp.Release(node);
-        if (ownedHotControl.HasValue && HasPopupOptionCapture && !captureOwnerDrawn)
-        {
-            Interactions.End(UiInteractionEnd.Hidden);
-            ReleaseHotControl(ownedHotControl.Value);
         }
+        if (ownedHotControl.HasValue && HasPopupOptionCapture && !captureOwnerDrawn)
+            ReleaseHotControl(ownedHotControl.Value, UiInteractionEnd.Hidden);
     }
     /// <summary>
     /// The node holding this session's open edit, or null when no field is being edited. This is the record
@@ -902,11 +901,7 @@ public sealed partial class UiSession : IDisposable
         foreach (UiNode node in nodes.Values)
             if (node.OptionHelpPopup && node.OptionHelpOwner != null)
                 helpOwner = node;
-        if (HasPopupOptionCapture)
-        {
-            Interactions.End(UiInteractionEnd.Hidden);
-            if (ownedHotControl.HasValue) ReleaseHotControl(ownedHotControl.Value);
-        }
+        bool hadOptionCapture = HasPopupOptionCapture;
         popupTarget = null;
         popupCaptureTarget = null;
         openPopupId = null;
@@ -916,7 +911,13 @@ public sealed partial class UiSession : IDisposable
         popupOwnerDrawn = false;
         DropPopupLayers(hitLayers);
         DropPopupLayers(dispatchLayers);
-        if (releaseHelp && helpOwner != null) Widgets.OptionHelp.Release(helpOwner);
+        // Publish the closed popup before withdrawal or native release calls back into this session.
+        if (hadOptionCapture)
+        {
+            if (ownedHotControl.HasValue) ReleaseHotControl(ownedHotControl.Value, UiInteractionEnd.Hidden);
+            else Interactions.End(UiInteractionEnd.Hidden);
+        }
+        if (IsActive && releaseHelp && helpOwner != null) Widgets.OptionHelp.Release(helpOwner);
     }
 
     private static void DropPopupLayers(List<UiHitLayer> layers)
@@ -1100,6 +1101,7 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
             released.Add(node);
             SuspendNodeEditors(node);
             node.ReleaseState();
+            if (!IsActive) return released.Count;
             nodes.Remove(node.Id);
             dirtyNodes.Remove(node);
             trippedNodes.Remove(node);
@@ -1113,8 +1115,8 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
         // capture and another window's GUIUtility state stay exactly as they were.
         if (ownedHotControl.HasValue && ownedHotControlOwner != null && released.Contains(ownedHotControlOwner))
         {
-            Interactions.End(UiInteractionEnd.Removed);
-            ReleaseHotControl(ownedHotControl.Value);
+            ReleaseHotControl(ownedHotControl.Value, UiInteractionEnd.Removed);
+            if (!IsActive) return released.Count;
         }
 
         DropLayersOf(released, hitLayers);
@@ -1181,7 +1183,9 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
             if (!owner.IsActive) return;
             foreach (UiNode node in created)
             {
-                node.ReleaseState(); owner.nodes.Remove(node.Id); owner.dirtyNodes.Remove(node);
+                node.ReleaseState();
+                if (!owner.IsActive) return;
+                owner.nodes.Remove(node.Id); owner.dirtyNodes.Remove(node);
             }
             foreach (Action restore in restores.Values) restore();
         }
@@ -1198,7 +1202,11 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
         {
             if (!IsActive)
                 return;
-            foreach(var entry in nodes)if(!priorNodes.ContainsKey(entry.Key))entry.Value.ReleaseState();
+            foreach (UiNode node in new List<UiNode>(nodes.Values))
+            {
+                if (!priorNodes.ContainsKey(node.Id)) node.ReleaseState();
+                if (!IsActive) return;
+            }
             nodes.Clear();
             foreach (KeyValuePair<UiNodeId, UiNode> entry in priorNodes)
                 nodes.Add(entry.Key, entry.Value);
@@ -1461,17 +1469,17 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
     /// Releases the native hot control, but only when this session owns it. No-ops otherwise so a
     /// closing host cannot release a capture owned by another session.
     /// </summary>
-    public void ReleaseHotControl(UiControlKey controlId)
+    public void ReleaseHotControl(UiControlKey controlId) => ReleaseHotControl(controlId, UiInteractionEnd.CaptureLost);
+
+    private void ReleaseHotControl(UiControlKey controlId, UiInteractionEnd reason)
     {
         EnsureActive();
-        if (ownedHotControl.HasValue && ownedHotControl.Value == controlId)
-        {
-            Interactions.End(UiInteractionEnd.CaptureLost);
-            // End ownership before a fallible native release; a failure must never replay it.
-            ownedHotControl = null;
-            ownedHotControlOwner = null;
-            Execution.Release(controlId);
-        }
+        if (!IsHotControlOwned(controlId)) return;
+        // End ownership before callbacks so a nested close cannot release the same native capture.
+        ownedHotControl = null;
+        ownedHotControlOwner = null;
+        Interactions.End(reason);
+        Execution.Release(controlId);
     }
 
     private static void SuspendNodeEditors(UiNode node)
@@ -1500,10 +1508,11 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
     internal void SuspendDisplayInput()
     {
         if(activeEditState!=null) Controls.ReleaseEditFocus(activeEditState,this);
+        if (!IsActive) return;
         foreach(UiNode node in nodes.Values) SuspendNodeEditors(node);
         activeEditNode=null;activeEditState=null;
         ClosePopup();
-        ReleaseOptionHelpOutputs();
+        if (IsActive) ReleaseOptionHelpOutputs();
     }
 
     internal void ReleaseOptionHelpOutputs()
@@ -1523,7 +1532,7 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
         void Cleanup(Action action)
         {
             try { action(); }
-            catch (Exception error) when (error is not OutOfMemoryException) { errors.Add(error); }
+            catch (Exception error) when (UiObservationBoundary.IsOrdinary(error)) { errors.Add(error); }
         }
         // Close logically before calling external/native cleanup; even a throwing release must not
         // leave a reusable owner or skip the other owned resources. Dispose never commits a draft.
@@ -1545,9 +1554,9 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
             // Dispose is the close path: release only this session's capture, then clear the
             // ownership record together with popup/focus/drag transient state.
             UiControlKey captured = ownedHotControl.Value;
-            Cleanup(() => Execution.Release(captured));
             ownedHotControl = null;
             ownedHotControlOwner = null;
+            Cleanup(() => Execution.Release(captured));
         }
 
         scrollPositions.Clear();
@@ -1585,15 +1594,16 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
         contentInputLayers.Clear();
         currentWindowOrigin = default;
         scrollTargetElementId = null;
-        if (errors.Count != 0)
-            UiDomainDiagnostics.Publish(DiagnosticOutput, this, new UiDomainDiagnostic("session.cleanup-failed", UiDiagnosticLevel.Error,
-                "unknown", "owned-resources", "session-closed-release-incomplete", "inspect-original-aggregate-before-reopening"));
+        arrangementJournal = null;
         IUiDiagnosticOutput? output = DiagnosticOutput;
         DiagnosticOutput = null;
-        output?.Dispose();
         execution = null;
         Input = new UiFrame(UiFramePhase.None, inputAllowed: false);
         PointerInputAllowed = false;
+        if (errors.Count != 0)
+            Cleanup(() => UiDomainDiagnostics.Publish(output, this, new UiDomainDiagnostic("session.cleanup-failed", UiDiagnosticLevel.Error,
+                "unknown", "owned-resources", "session-closed-release-incomplete", "inspect-original-aggregate-before-reopening")));
+        if (output != null) Cleanup(output.Dispose);
         if (errors.Count != 0) throw new AggregateException("Session closed; one or more owned resource releases failed.", errors);
     }
 

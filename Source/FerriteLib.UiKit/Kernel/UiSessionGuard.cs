@@ -179,7 +179,7 @@ public static class UiSessionGuard
         {
             return measure();
         }
-        catch (Exception ex) when (ex is not UiReactiveFault)
+        catch (Exception ex) when (session.IsActive && ex is not UiReactiveFault)
         {
             Record(session, ctx.Node, elementId, kind, elementPath, ex);
             return fallbackHeight;
