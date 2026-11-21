@@ -84,11 +84,20 @@ dotnet build Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj -c Release
 pwsh -NoProfile -File scripts/export-carrier.ps1
 ```
 
-Export checks the Release stamp, copies through a temporary file, removes a stale compatibility PDB, and
-prints SHA-256 plus mtime. Verification and packers never invoke export. Neither export nor staging installs
-anything into the game. Export copies the last built Release artifact, whose embedded source identity is
-also printed; it does not assert that the artifact represents current HEAD or a clean tree. Build from the
-intended revision first. Publication packers and downstream release verification retain their stricter checks.
+Export validates a complete Release copy before updating the fixed path. On refresh, it moves the old DLL
+itself into a unique same-volume recovery slot and checks its `RESTORE-MANIFEST.json` before installing the
+new DLL without overwrite. The fixed DLL path may be absent between the two moves. For managed local runs,
+set `FERRITE_RETIRE_ROOT` to the authorized same-volume recovery directory before running export.
+If a move fails, export reports the current destination, the prepared candidate and any recovery slot.
+Check the manifest and confirm the original path is free before restoring the retained DLL; do not overwrite
+a file or directory that appeared there.
+
+Export retires stale compatibility PDBs and prints the embedded source identity, SHA-256 and mtime. It copies
+the last built Release artifact, which may not represent current HEAD or a clean tree. Build from the intended
+revision first; publication packers and downstream release verification retain their stricter checks.
+Ordinary builds and packers do not export a carrier; the export gate exercises only an isolated fixture.
+Neither export nor staging installs anything into the game.
+
 Consumers compiling against a staged Dev DLL must install that same FL package;
 they must not ship another copy of the library in their own package.
 For the current1.6 step-Dev handoff, use the [instrument guide](development/0.8/dev-step.md):
