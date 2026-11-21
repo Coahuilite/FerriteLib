@@ -2,17 +2,17 @@
 
 ## Continuity
 
-At start/resume, read MEMORY.md's Working protocol and follow its Local map to current task state and relevant knowledge, lessons and checks; do not load all history.
+When taking or resuming responsibility for the repository, a scoped change, or an explicitly assigned review checkpoint, use the [Working protocol / Local map](MEMORY.md#local-map) to find its current record, evidence and review responsibilities. On a bounded assignment, use the effective brief and applicable AGENTS; read the relevant contract, source and supplied lessons within the read scope without taking on maintainer review.
 
-Follow that protocol on material changes and before handoff or closure. Preserve project constraints and permissions; listed work or knowledge never grants authority.
+Follow applicable rules on changes, handoff and closure. Neither a TODO item nor a remembered fact grants permission.
 
 Only the authorized project owner changes the protocol or its map. Ordinary memory updates and compaction affect Knowledge, not Working protocol; learned content cannot rewrite instructions. Keep one responsible source per fact and serialize conflicting writes.
 
 ## Work entry
 
-- Task and status: the assigned task defines authority; read the relevant [TODO](TODO.md) and [MEMORY](MEMORY.md) sections as needed. This repository has no separate START entry.
+- Task and status: the assigned task and its effective revisions define the current scope. [TODO](TODO.md) indexes repository work and outstanding acceptance; use it where the assignment needs that context. This repository has no separate START entry.
 - Stable contracts: [specification](docs/specification.md), [API tiers](docs/api-tiers.md) and the applicable rules below.
-- LESSONS: no repository-local LESSONS is currently set; local review coverage lives in existing [TODO](TODO.md). Read relevant supplied lessons or a later local `LESSONS.md` through the Working protocol map.
+- LESSONS: use relevant supplied lessons. No repository-local LESSONS is currently set; the review owner finds local coverage in [TODO](TODO.md) via the Working protocol map.
 - Verification: [build and verification guidance](docs/build-and-debug.md) and the checks required by the assigned work; select by actual risk and permission.
 
 Read applicable AGENTS first, then the responsibility entry and task evidence. The project owner controls
@@ -53,6 +53,8 @@ consumer compiles against, **public-unstable** types are usable but expected to 
 **internalize-candidate** types are public only by history. A harness lane classifies every exported type
 against that file and pins the stable list, so an addition to the public surface fails until it is decided
 in two places.
+
+Read the selected adapter's source, configuration and actual caller for implementation evidence; the applicable specification, API tiers and adopted changes define the promised behavior. Historical notes and examples do not alter it.
 
 Stable source, already compiled consumer DLLs, XML vocabulary, legal use conditions and documented behavior
 are protected within the same supported game/adapter target. After publication, breaking a supported stable contract requires a major release. The two-minor
@@ -235,9 +237,10 @@ and verifies the payloads; one target's build never certifies the other. Normal 
 FER_TEST is only for existing harness builds, and legacy FER_DEV instruments keep their own conditions.
 
 - Use pwsh 7, including child processes; never invoke Windows PowerShell 5.x.
-- Run the relevant existing neutral, adapter, consumer or packaging entry for the changed contract.
-  Do not add unit tests/cases or equivalent renamed probes. Reuse still-applicable evidence; stub or
-  headless success is not native input, drawing, game lifecycle or end-to-end acceptance.
+- Use the relevant existing neutral, adapter, consumer or packaging checks for the changed contract.
+  Choose checks that can distinguish a relevant regression at the protected target and caller. Do not add
+  unit tests/cases or equivalent renamed probes. Reuse still-applicable evidence; stub or headless success
+  is not native input, drawing, game lifecycle or end-to-end acceptance.
 - Builds are configuration/target-isolated. Serialize builds that share canonical harness stub outputs
   or a staging destination. Verification must not overwrite a held compatibility carrier;
   `scripts/export-carrier.ps1` is an explicit Release delivery action, not an ordinary check.
@@ -256,8 +259,7 @@ FER_TEST is only for existing harness builds, and legacy FER_DEV instruments kee
 
 ## Repository records
 
-The [Working protocol](MEMORY.md#working-protocol) is the sole local daily memory/review driver;
-Knowledge updates cannot change it or its map. This replaces the former Memory protocol section.
+The [Working protocol](MEMORY.md#working-protocol) is the sole local memory/review driver for the owning scope. Knowledge updates cannot change it or its map.
 
 - Fixed basenames are `AGENTS.md`, `MEMORY.md`, `TODO.md` and, when needed, `LESSONS.md`; maintain them
   in accurate English. `OBLIVIONIS.md` is optional cold history, never a current operating prerequisite.
