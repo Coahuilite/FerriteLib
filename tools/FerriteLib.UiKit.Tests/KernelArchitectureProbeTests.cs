@@ -176,9 +176,8 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(Scope, Kind, () => new RailButton
         UiLayoutRect ghost = snapshot.RectById["ghost"];
         UiLayoutRect shown = snapshot.RectById["shown"];
 
-        DrivePointer(ghost.Center);
         ClearPaint();
-        NativeEvents.Click(NativeFixture.DebugMousePosition,()=>{ClearPaint();NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 300f, 200f));});
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 300f, 200f)), ghost.Center);
 
         Check(ghost.Height > 1f, "the invisible button keeps its arranged height: geometry is not the paint");
         Check(BoxRectsIn(ghost).Count > 0, "it still paints - invisibility is transparency, not the absence of drawing");
@@ -192,9 +191,8 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(Scope, Kind, () => new RailButton
         using UiHost opaque = BuildButtonHost(ghostScheme: false, controlFired, () => true);
         UiLayoutSnapshot opaqueSnapshot = opaque.MeasureAndArrange(new UiLayoutPoint(300f, 200f));
         UiLayoutRect opaqueGhost = opaqueSnapshot.RectById["ghost"];
-        DrivePointer(opaqueGhost.Center);
         ClearPaint();
-        NativeEvents.Click(NativeFixture.DebugMousePosition,()=>{ClearPaint();NativeFixture.DrawFrame(        opaque,new UiLayoutRect(0f, 0f, 300f, 200f));});
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(opaque, new UiLayoutRect(0f, 0f, 300f, 200f)), opaqueGhost.Center);
         Check(!AllAlphaZero(BoxColoursIn(opaqueGhost)),
             "positive control: without the scheme the same button paints an opaque surface");
 
@@ -263,9 +261,8 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(Scope, Kind, () => new RailButton
         using UiHost host = BuildButtonHost(ghostScheme: false, new Counter(), () => true);
         UiLayoutSnapshot snapshot = host.MeasureAndArrange(new UiLayoutPoint(300f, 200f));
         UiLayoutRect ghost = snapshot.RectById["ghost"];
-        DrivePointer(ghost.Center);
         ClearPaint();
-        NativeEvents.Click(NativeFixture.DebugMousePosition,()=>{ClearPaint();NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 300f, 200f));});
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 300f, 200f)), ghost.Center);
 
         Check(BoxColoursIn(ghost).Count > 0,
             "input/button always paints at least one solid, whatever is configured on it");
@@ -301,20 +298,21 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(Scope, Kind, () => new RailButton
         UiLayoutRect classicRect = snapshot.RectById["classic"];
         UiLayoutRect railRect = snapshot.RectById["rail"];
 
-        DrivePointer(classicRect.Center);
-        ClearPaint();
-        NativeEvents.Click(NativeFixture.DebugMousePosition,()=>{ClearPaint();NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 400f, 120f));});
+        var viewport = new UiLayoutRect(0f, 0f, 400f, 120f);
+        NativeEvents.Click(classicRect.Center, () => NativeFixture.DrawFrame(host, viewport));
         Check(classic == 1 && rail == 0, "a click on visual A fires A's command only");
+        ClearPaint();
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, viewport), classicRect.Center);
         Check(BoxColoursIn(classicRect).Count > 0 && LabelColoursIn(classicRect).Count > 0,
             "visual A is a surface plus a caption");
 
         classic = 0;
         rail = 0;
-        DrivePointer(railRect.Center);
-        ClearPaint();
-        NativeEvents.Click(NativeFixture.DebugMousePosition,()=>{ClearPaint();NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 400f, 120f));});
-        List<UiLayoutRect> railBoxes = BoxRectsIn(railRect);
+        NativeEvents.Click(railRect.Center, () => NativeFixture.DrawFrame(host, viewport));
         Check(rail == 1 && classic == 0, "a click on visual B fires B's command only: one click mechanism");
+        ClearPaint();
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, viewport), railRect.Center);
+        List<UiLayoutRect> railBoxes = BoxRectsIn(railRect);
         Check(railBoxes.Count == 1 && Math.Abs(railBoxes[0].Height - 3f) < 0.001f,
             "visual B paints one 3px rail instead of a surface: a different structure, not a re-tint");
         Check(LabelColoursIn(railRect).Count == 0, "visual B writes no text inside its own rect");
@@ -440,9 +438,8 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(Scope, Kind, () => new RailButton
             Check(Math.Abs(button.Width - 120f) < 0.001f, at + "its declared width survives");
 
             // The frame draws the arrangement it just made, so nothing can be a frame late.
-            DrivePointer(new UiLayoutPoint(-5000f, -5000f));
             ClearPaint();
-            NativeEvents.Click(NativeFixture.DebugMousePosition,()=>{ClearPaint();NativeFixture.DrawFrame(            host,new UiLayoutRect(0f, 0f, size.X, size.Y));});
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, size.X, size.Y)), new UiLayoutPoint(-5000f, -5000f));
             List<UiLayoutRect> painted = BoxRectsIn(button);
             bool paintedHere = false;
             foreach (UiLayoutRect candidate in painted)

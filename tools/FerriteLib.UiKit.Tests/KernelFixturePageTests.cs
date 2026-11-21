@@ -139,13 +139,13 @@ internal static class KernelFixturePageTests
         // counts are two frames and not the lane's history.
         string key = model.Keys[0];
         ClearDraws();
-        NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 240f, 400f));
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 240f, 400f)), new UiLayoutPoint(-1f, -1f));
         int before = BoxSolids(host, "done#" + key);
         Check(before > 0, "the unchecked checkbox painted its box alone");
 
         model.Done[key] = true;
         ClearDraws();
-        NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 240f, 400f));
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 240f, 400f)), new UiLayoutPoint(-1f, -1f));
         int afterSolids = BoxSolids(host, "done#" + key);
         Check(afterSolids > before,
             "a value change is painted on the next pass without re-creating anything on the page side ("

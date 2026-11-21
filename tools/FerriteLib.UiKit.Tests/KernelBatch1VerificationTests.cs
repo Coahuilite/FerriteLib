@@ -715,7 +715,7 @@ internal static class KernelBatch1VerificationTests
                 + "</Stack>");
             using UiHost host = new(
                 Scope, UiLayoutManifest.Parse(xml), new UiBindings(), UiTheme.Vanilla, new OverflowMetrics(), Translation());
-            NativeFixture.DrawFrame(            host,new UiLayoutRect(0f, 0f, 120f, 200f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 120f, 200f)));
 
             Check(reports.Count >= 1,
                 "content exceeding the element's arranged rect raises a fit-audit finding (got " + reports.Count + ")");

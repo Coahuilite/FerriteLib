@@ -11,4 +11,15 @@ internal static class NativeEvents
     {var current=new Event{type=phase,button=0,mousePosition=VerseUiExecution.Point(point)};Event.current=current;return current;}
     internal static void Click(UiLayoutPoint point,Action callback)
     {Begin(EventType.MouseDown,point);callback();Begin(EventType.MouseUp,point);callback();}
+
+    internal static void Repaint(Action callback, UiLayoutPoint point = default)
+    {
+        Event? previous = Event.current;
+        try
+        {
+            Begin(EventType.Repaint, point);
+            callback();
+        }
+        finally { Event.current = previous; }
+    }
 }

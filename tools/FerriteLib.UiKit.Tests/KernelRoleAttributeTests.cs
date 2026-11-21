@@ -180,7 +180,7 @@ internal static class KernelRoleAttributeTests
                 + "<Widget Id=\"probe\" Kind=\"input/button\" ActionBind=\"go\" Text=\"x\" Tone=\"chartreuse\" Height=\"28\" />"
                 + "</UiPage>";
             using UiHost host = new(Scope, UiLayoutManifest.Parse(xml), bindings, theme, new WrappingMetrics(), new StubTranslation());
-            NativeFixture.DrawFrame(            host,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             Check(records.Count == 3, "the tree's own pass recorded the fallback as well");
             if (records.Count == 3)
             {

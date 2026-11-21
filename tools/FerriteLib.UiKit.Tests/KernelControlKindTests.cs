@@ -242,7 +242,7 @@ internal static class KernelControlKindTests
         using (UiHost host = Host(BoolAutoPage(""), CheckboxBindings(), flattened))
         {
             ClearDraws();
-            NativeFixture.DrawFrame(            host,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             IList colors = RecordedColors();
             Check(colors.Count >= 5, "the OFF switch painted its track: " + colors.Count + " solid(s)");
             bool fill = colors.Count > 0 && SameColor(NativeFixture.Record<UiColour>(colors[0]), flat);
@@ -283,7 +283,7 @@ internal static class KernelControlKindTests
         using (UiHost on = Host(BoolAutoPage(""), CheckboxBindings()))
         {
             ClearDraws();
-            NativeFixture.DrawFrame(            on,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(on, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             Check(SameColor(KnobColour(), UiTheme.Vanilla[UiPaletteRole.Accent]),
                 "an ON switch paints its THUMB in the accent token, not in the selected plane's text colour: got "
                 + Describe(KnobColour()) + ", accent is " + Describe(UiTheme.Vanilla[UiPaletteRole.Accent]));
@@ -293,7 +293,7 @@ internal static class KernelControlKindTests
         using (UiHost off = Host(BoolAutoPage(""), CheckboxBindings()))
         {
             ClearDraws();
-            NativeFixture.DrawFrame(            off,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(off, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             Check(SameColor(KnobColour(), UiTheme.Vanilla[UiPaletteRole.Foreground]),
                 "while an OFF switch paints its thumb in the neutral ink - the UNSET fallback of the token");
             bool accent = false;
@@ -324,7 +324,7 @@ internal static class KernelControlKindTests
         using (UiHost offGrey = SlateHost("<Column Id=\"col\" Scheme=\"slate\">", slate))
         {
             ClearDraws();
-            NativeFixture.DrawFrame(            offGrey,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(offGrey, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             Check(SameColor(KnobColour(), thumbGrey),
                 "the declared OFF-thumb colour paints the thumb through the real document->resolver->clone path: got "
                 + Describe(KnobColour()));
@@ -338,7 +338,7 @@ internal static class KernelControlKindTests
         using (UiHost onGrey = SlateHost("<Column Id=\"col\" Scheme=\"slate\">", slate))
         {
             ClearDraws();
-            NativeFixture.DrawFrame(            onGrey,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(onGrey, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             Check(SameColor(KnobColour(), UiTheme.Vanilla[UiPaletteRole.Accent]),
                 "the ON thumb still answers the accent under the same scope declaration");
         }
@@ -347,7 +347,7 @@ internal static class KernelControlKindTests
         using (UiHost unslated = SlateHost("<Column Id=\"col\">", slate))
         {
             ClearDraws();
-            NativeFixture.DrawFrame(            unslated,new UiLayoutRect(0f, 0f, 200f, 60f));
+            NativeEvents.Repaint(() => NativeFixture.DrawFrame(unslated, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
             Check(SameColor(KnobColour(), UiTheme.Vanilla[UiPaletteRole.Foreground]),
                 "a scope that declares no OFF-thumb keeps the historical bright thumb even with the document in hand");
         }
@@ -460,7 +460,7 @@ internal static class KernelControlKindTests
         Check(!node.IsDisabled, "a read-only value binding is not a dead command element");
 
         ClearDraws();
-        NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 200f, 60f));
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 200f, 60f)), new UiLayoutPoint(-1f, -1f));
         Check(RecordedColors().Count >= 5, "the checkbox painted its box");
         UiTheme theme = UiTheme.Vanilla;
         Check(
@@ -750,7 +750,7 @@ internal static class KernelControlKindTests
         UiLayoutSnapshot snapshot = host.MeasureAndArrange(new UiLayoutPoint(200f, 120f));
         UiLayoutRect element = snapshot.RectById["icon"];
         ClearDraws();
-        NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 200f, 120f));
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 200f, 120f)));
 
         IList textures = TextureRects();
         IList labelInks = (IList)Field(typeof(Verse.Widgets), "LabelColors", null);
@@ -776,7 +776,7 @@ internal static class KernelControlKindTests
         textureIcon = default;
 ((UiBindings)host.Bindings).NotifyChanged("icon");
         ClearDraws();
-        NativeFixture.DrawFrame(        host,new UiLayoutRect(0f, 0f, 200f, 120f));
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(host, new UiLayoutRect(0f, 0f, 200f, 120f)));
         Check(TextureRects().Count == 0, "a null texture draws no texture at all");
         bool slotPainted = false;
         foreach (object entry in (IList)Field(typeof(Verse.Widgets), "DrawBoxSolidRects", null))
@@ -792,7 +792,7 @@ internal static class KernelControlKindTests
         using UiHost hidden = Host(ImageOnlyPage("Width=\"80\" Height=\"20\" Hidden=\"true\""), ImageBindings());
         hidden.MeasureAndArrange(new UiLayoutPoint(200f, 120f));
         ClearDraws();
-        NativeFixture.DrawFrame(        hidden,new UiLayoutRect(0f, 0f, 200f, 120f));
+        NativeEvents.Repaint(() => NativeFixture.DrawFrame(hidden, new UiLayoutRect(0f, 0f, 200f, 120f)));
         Check(TextureRects().Count == 0
             && ((IList)Field(typeof(Verse.Widgets), "DrawBoxSolidRects", null)).Count == 0,
             "a hidden element paints nothing at all, so a hidden image and an empty slot differ");
