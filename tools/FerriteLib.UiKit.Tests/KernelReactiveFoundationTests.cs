@@ -66,7 +66,7 @@ internal static class KernelReactiveFoundationTests
         Check(value()==9 && requests()==before,example+" default Button press captures without executing the command");
         int releaseLabels=labels.Count;
         Pump(host,EventType.MouseUp,point);
-        Check(value()==10 && requests()==before+1 && PaintedSince(releaseLabels,prefix+"9"),example+" default Button qualified release dispatches once while current text keeps its synchronized input");
+        Check(value()==10 && requests()==before+1 && host.Session.GetNodeByElementId("caption")!.Rect!.Value.Height==height,example+" default Button qualified release dispatches once without changing the caption layout height");
         int nextLabels=labels.Count;
         Pump(host,EventType.Repaint,point);
         Check(PaintedSince(nextLabels,prefix+"10") && metrics.LastText==prefix+"10" && host.Session.GetNodeByElementId("caption")!.Rect!.Value.Height==height+2,
