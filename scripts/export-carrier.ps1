@@ -24,25 +24,9 @@ Assert-FerritePayloadTarget -Metadata $metadata -Target $Target -Identity $ident
 $game = $identity.FerriteGameVersion
 $directory = Join-Path $root "$game/Assemblies"
 $null = New-Item -ItemType Directory -Path $directory -Force
-$fileName = 'FerriteLib.UiKit.dll'
-$destination = Join-Path $directory $fileName
+$destination = Join-Path $directory 'FerriteLib.UiKit.dll'
 $reexport = Test-Path -LiteralPath $destination
-$scratchName = '.carrier-' + [guid]::NewGuid().ToString('N')
-if ($reexport) {
-    # Keep the candidate out of Assemblies and give it the final basename. Move-Item can
-    # then target the parent directory, without treating a contending leaf as a container.
-    $dist = Join-Path $root 'dist'
-    if ((Test-Path -LiteralPath $dist) -and
-        ((Get-Item -LiteralPath $dist -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Carrier staging cannot follow a reparse point: '$dist'."
-    }
-    $scratch = Join-Path $dist $scratchName
-    $null = New-Item -ItemType Directory -Path $scratch
-    $candidate = Join-Path $scratch $fileName
-} else {
-    $candidate = Join-Path $directory ($scratchName + '.tmp')
-    $scratch = $candidate
-}
+$candidate = Join-Path $directory ('.carrier-' + [guid]::NewGuid().ToString('N') + '.tmp')
 $keepCandidate = $false
 try {
     Copy-Item -LiteralPath $source -Destination $candidate
@@ -73,10 +57,8 @@ try {
             Write-Host "[carrier] retained='$retained' manifest='$manifest'"
 
             $step = 'install the carrier'
-            Move-Item -LiteralPath $candidate -Destination $directory -ErrorAction Stop
-        } else {
-            [IO.File]::Move($candidate, $destination)
         }
+        [IO.File]::Move($candidate, $destination)
     } catch {
         $deliveryState = if (Test-Path -LiteralPath $destination -PathType Leaf) { 'file' }
             elseif (Test-Path -LiteralPath $destination -PathType Container) { 'directory' } else { 'absent' }
@@ -92,6 +74,6 @@ try {
     Write-Host "[carrier] identity=$identity sha256=$hash mtime=$((Get-Item -LiteralPath $destination).LastWriteTimeUtc.ToString('o'))"
 } finally {
     if (-not $keepCandidate) {
-        Move-FerriteRetiredItem -LiteralPath $scratch -ProjectRoot $root -Reason 'Carrier export scratch'
+        Move-FerriteRetiredItem -LiteralPath $candidate -ProjectRoot $root -Reason 'Carrier export scratch'
     }
 }
