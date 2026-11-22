@@ -92,6 +92,8 @@ implemented. Current requirements are reached through `docs/specification.md`; i
 
 ### FL09 dual-target carrier wiring
 
+This is the original wiring review. Its carrier and local Dev continuation is in [LESSONS](LESSONS.md).
+
 - **Owner / reviewed_at:** sol-tiering, 2026-11-14T14:18:49.8195720+08:00 (Asia/Hong_Kong).
 - **Reviewed-through:** Spec-only adoption 5d12091 before any wiring; actual 1.6/net472 and
   1.7/net10.0 compiler inputs, fixed ordinary Release metadata, version-selecting About/LoadFolders,

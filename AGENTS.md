@@ -12,7 +12,7 @@ Only the authorized project owner changes the protocol or its map. Ordinary memo
 
 - Task and status: the assigned task and its effective revisions define the current scope. [TODO](TODO.md) indexes repository work and outstanding acceptance; use it where the assignment needs that context. This repository has no separate START entry.
 - Stable contracts: [specification](docs/specification.md), [API tiers](docs/api-tiers.md) and the applicable rules below.
-- LESSONS: use relevant supplied lessons. No repository-local LESSONS is currently set; the review owner finds local coverage in [TODO](TODO.md) via the Working protocol map.
+- LESSONS: read [repository lessons](LESSONS.md) relevant to the assignment and any supplied lessons; the Working protocol map identifies the review owner and evidence.
 - Verification: [build and verification guidance](docs/build-and-debug.md) and the checks required by the assigned work; select by actual risk and permission.
 
 Read applicable AGENTS first, then the responsibility entry and task evidence. The project owner controls
