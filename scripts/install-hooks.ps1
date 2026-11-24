@@ -1,3 +1,4 @@
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $hook = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'githooks/pre-push')

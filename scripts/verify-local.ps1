@@ -10,8 +10,10 @@ param(
     [string]$LogDirectory = ''
 )
 
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$pwsh7 = Join-Path $PSHOME ('pwsh' + $(if ($IsWindows) { '.exe' }))
 $root = [IO.Path]::GetFullPath($ProjectRoot)
 if (-not $LogDirectory) { $LogDirectory = 'dist/verification/' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8) }
 $logs = [IO.Path]::GetFullPath($LogDirectory, $root)
@@ -133,7 +135,7 @@ $null = Invoke-Check 'LICENSE present, full MPL-2.0, and the pinned series licen
         # allowed incompatibility notice - and the SHA-256 of the whole series licence pinned as a literal
         # in that script. The cross-repository half (this file byte-identical to the consumer's copy) is
         # the consumer's own gate; this repository answers only for its own copy.
-        & pwsh -NoProfile -File (Join-Path $root 'scripts\verify-license.ps1') -ProjectRoot $root
+        & $pwsh7 -NoProfile -File (Join-Path $root 'scripts\verify-license.ps1') -ProjectRoot $root
     }
 
 $null = Invoke-Check 'About.xml identity is present and well-formed' `
@@ -167,9 +169,9 @@ $null = Invoke-Check -Ready ($releaseBuilt -and $devBuilt) 'runtime-resolvabilit
         # a default argument). The scan reads the argument shape instead of the enum name, which is the
         # only form that finds it: a seven-gate-green tree shipped exactly this failure until a lane ran
         # it (2026-09-11).
-        & pwsh -NoProfile -File (Join-Path $root 'scripts\net472-trap-scan.ps1') -SelfTest
+        & $pwsh7 -NoProfile -File (Join-Path $root 'scripts\net472-trap-scan.ps1') -SelfTest
         if ($LASTEXITCODE -ne 0) { throw 'net472 trap classifier self-test failed.' }
-        & pwsh -NoProfile -File (Join-Path $root 'scripts\net472-trap-scan.ps1') -Path $root
+        & $pwsh7 -NoProfile -File (Join-Path $root 'scripts\net472-trap-scan.ps1') -Path $root
         if ($LASTEXITCODE -ne 0) { throw 'net472 payload scan failed.' }
 
         # Same family, the other surface. The harness compiles against the game's reference assemblies
@@ -182,7 +184,7 @@ $null = Invoke-Check -Ready ($releaseBuilt -and $devBuilt) 'runtime-resolvabilit
         # scripts/stub-coverage-exemptions.txt with a reason. -SelfTest adds three fixture controls, so
         # the scan cannot fail open on a stub set missing a whole assembly, an empty stub directory, or a
         # tree with no payload and no harness build.
-        & pwsh -NoProfile -File (Join-Path $root 'scripts\stub-coverage-scan.ps1') -Path $root -SelfTest
+        & $pwsh7 -NoProfile -File (Join-Path $root 'scripts\stub-coverage-scan.ps1') -Path $root -SelfTest
     }
 
 $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (dependency-reality)' `
@@ -202,7 +204,7 @@ $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (depend
         # lowercase-local decoy do not.
         # Captured rather than redirected to the gate's own log: Invoke-Check already holds that file
         # open for the whole block, and opening it twice is a sharing violation, not a test failure.
-        $selfTest = & pwsh -NoProfile -File $tool -SelfTest *>&1 | Out-String
+        $selfTest = & $pwsh7 -NoProfile -File $tool -SelfTest *>&1 | Out-String
         if ($LASTEXITCODE -ne 0) {
             throw "dependency-reality -SelfTest failed (exit $LASTEXITCODE): the shared pattern set is not armed. $selfTest"
         }
@@ -225,7 +227,7 @@ $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (depend
             )
             Set-Content -LiteralPath $allowlist -Encoding UTF8 -Value @('# ui-chrome allowlist (fixture)')
 
-            $verdict = & pwsh -NoProfile -File $tool -SourceRoot $sourceRoot -Allowlist $allowlist *>&1 | Out-String
+            $verdict = & $pwsh7 -NoProfile -File $tool -SourceRoot $sourceRoot -Allowlist $allowlist *>&1 | Out-String
             if ($LASTEXITCODE -ne 1) {
                 throw "rule (c) exited $LASTEXITCODE over a tree holding a bare UiNative.Button(rect); it must be 1. A gate wired to a tool that cannot go red is not wired."
             }
@@ -240,7 +242,7 @@ $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (depend
             }
 
             Add-Content -LiteralPath $allowlist -Encoding UTF8 -Value 'Planted.cs'
-            $verdict = & pwsh -NoProfile -File $tool -SourceRoot $sourceRoot -Allowlist $allowlist *>&1 | Out-String
+            $verdict = & $pwsh7 -NoProfile -File $tool -SourceRoot $sourceRoot -Allowlist $allowlist *>&1 | Out-String
             if ($LASTEXITCODE -ne 0) {
                 throw "rule (c) still failed after its one boundary file was allowlisted (exit $LASTEXITCODE): $verdict"
             }
@@ -251,7 +253,7 @@ $null = Invoke-Check 'rule (c) consumer half is armed and tree-sensitive (depend
     }
 
 $null = Invoke-Check -Ready $devBuilt -Configuration Dev 'development instrument: the Dev half really ran (numeric geometry + press verdicts)' 'pwsh -File scripts/verify-dev-instrument.ps1 -NoBuild' {
-    & pwsh -NoProfile -File (Join-Path $root 'scripts/verify-dev-instrument.ps1') -ProjectRoot $root -NoBuild -LogPath (Join-Path $logs 'dev-harness-output.log')
+    & $pwsh7 -NoProfile -File (Join-Path $root 'scripts/verify-dev-instrument.ps1') -ProjectRoot $root -NoBuild -LogPath (Join-Path $logs 'dev-harness-output.log')
 }
 if ($PackDev) {
     $null = Invoke-Check -Ready ($devBuilt -and $script:failed -eq 0) -Configuration Dev 'stage optional Dev package' 'pwsh -File scripts/pack-dev.ps1 -NoBuild' {

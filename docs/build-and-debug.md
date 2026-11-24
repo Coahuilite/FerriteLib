@@ -15,15 +15,36 @@ normal delivered carrier. The exact 0.9 fixed producer carries its own complete 
 The 0.9 stager now selects RimWorld16, RimWorld17 or Dual; metadata and actual TFM must match, with one
 carrier loaded per game. This does not replace the old 0.8 maintenance acceptance/recovery responsibility.
 
-The retained packers share `scripts/Release.Identity.psm1`: Dev reads the same build axis,
-GitHub/Steam and the release workflow share tag grammar, and both publication channels share source
-attribution. GitHub alone permits the explicit `-AllowDirtyTree` local rehearsal; Steam requires a
-clean tree and never archives. `-StageDir 'dist/<fresh-attempt>/FerriteLib'` can select a new local
-destination without changing the original channel defaults or pwsh/.NET prerequisites.
+### Pick the entry point
 
-The old default remains the 1.6 layout; explicit targets use the corresponding output and load root.
-Dual archives require matching actual source identities. Stage inputs may be isolated through BuildRoot;
-closed-file, content, licence, configuration and transfer-integrity gates remain. No Node dependency is introduced.
+| Task | Node entry | Retained PowerShell 7 entry |
+| --- | --- | --- |
+| Verify the local checkout | `node scripts/verify-local.mjs --evidence-footer` | `pwsh -NoProfile -File scripts/verify-local.ps1 -EvidenceFooter` |
+| Check before pushing | `node scripts/privacy-audit.mjs --full-history` | `pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory` |
+| Build and stage Dev | `node scripts/pack-dev.mjs` | `pwsh -NoProfile -File scripts/pack-dev.ps1` |
+| Refresh the fixed compatibility DLL | `node scripts/export-carrier.mjs` | `pwsh -NoProfile -File scripts/export-carrier.ps1` |
+
+Use Node 22 for the new entries. The licence and source scanners do not need .NET SDK or PowerShell.
+Build, package-identity and native-reader lanes still use .NET and PowerShell 7. The retained
+PowerShell entries do not require Node; the C# harness still uses `retire-verification-fixture.ps1`
+and the metadata and stub readers keep their original contracts.
+
+A clone with local `core.hooksPath=scripts/githooks` keeps the legacy full-history hook when
+`coahuilite.privacyHookRuntime` is unset locally. Check the prerequisite with
+`node scripts/install-hooks.mjs --verify-only`; when authorized, run without that flag to switch
+only this clone to Node. The hook exits with the audit's status and ignores any global runtime key.
+
+The 1.6 layout is the default. `--target RimWorld17` selects the matching native build and
+`--target Dual` packages both if their source identities agree. `--build-root` selects the exact
+input slot. Single-target `version.txt` has 10 lines; Dual records both payloads separately and
+has no single-payload digest. All channels check the closed fileset and actual DLL identity.
+
+GitHub and Steam pair a Release build with the evaluated tag base and source identity. The GitHub
+packer takes a prebuilt Release by default and needs a fresh output directory and ZIP;
+`--allow-dirty-tree` is for an explicit local GitHub rehearsal only. Steam requires clean source
+and stages a folder without a ZIP. Dev labels dirty source and offers ZIP and local reference
+NuGet output separately. The retained PowerShell packers keep their original channel parameters
+and destination behavior.
 
 The root `Directory.Build.props` owns the build version, runtime API version and supported game versions.
 The payload project maps those facts to each target. Pack and export entries use the selected project's
@@ -32,11 +53,16 @@ evaluated MSBuild properties and compare them with the DLL metadata. The game-fa
 The no-platform contract project generates the same API value without referencing game assemblies.
 
 Staging and verification preserve superseded outputs and synthetic fixtures. An authorized local run can
-set `FERRITE_RETIRE_ROOT` to its same-volume recovery directory; otherwise the clone or CI runner uses
-its own ignored `dist/recovery`. The existing CI and Release workflows keep runner recoveries under their retained verification logs. Each retired item has a `RESTORE-MANIFEST.json` with its old and retained
-locations. For direct fixture runs, `FERRITE_FIXTURE_ROOT` can select a fresh same-volume scratch directory
-instead of `dist/fixtures`. The complete verifier uses a fresh fixture directory inside its log directory.
+set `FERRITE_RETIRE_ROOT` to its same-volume recovery directory; otherwise use the ignored
+`dist/recovery`. `RESTORE-MANIFEST.json` records both paths, reason, UTC time, file count, total
+bytes and per-file SHA-256 and bytes. `FERRITE_FIXTURE_ROOT` selects fixture creation, not
+recovery. The complete verifier uses a fresh fixture directory inside its private log directory.
 Keep these paths outside the game and out of committed source.
+
+The Node packer can retain its exclusive distribution drafts with `SCRIPT_ENGINE_ALLOW_DRAFT_PRUNE=0`.
+Package promotion and explicit carrier export are separate operations. On carrier refresh, the old
+DLL moves to recovery first; the new DLL then moves into the fixed path without overwrite.
+If the second move fails, use the reported candidate and recovery paths and restore only into a free destination.
 
 ## Check the affected neutral contract
 
@@ -107,33 +133,27 @@ renamed into this capability.
 
 ## One owner for restore, then build and execute
 
-The complete existing entry is scripts/verify-local.ps1. It restores three roots: the no-platform
-Core, the main harness (including payload/authors/stub references), and the adapter contract executable.
-The workflow no longer restores the same graphs before calling that entry. With -NoRestore, all
-three roots skip restore; builds always use --no-restore and fail on missing assets rather than
-silently repairing them. Use SDK10 for the net10.0 Core target and net472 reference packages.
+The Node verifier owns restores for the Core, harness and adapter graphs. With `--no-restore`,
+it skips all restores; builds still fail on missing assets instead of restoring them. Use .NET SDK 10
+for the net10.0 Core and net472 reference builds. The retained `verify-local.ps1 -NoRestore` keeps
+the same restore policy.
 
-Verification rebuilds each selected executable from current sources without incremental outputs; only
-NuGet downloads are cached. Core Release, main Release and main Dev remain distinct builds. Build-only stub references preserve
-the canonical bin/stubs paths without adding native doubles to compile references. Verse's graph
-builds Core/IMGUI/TextRendering together; InputLegacy is its independent sibling. Main Release already
-builds the payload and external-author assembly; the adapter entry compiles separately with
-BuildProjectReferences=false against those same inputs. The old separate payload Release/Dev builds,
-five nested stub dotnet-build commands on every harness build and dotnet-run rebuilds are removed.
-The Dev reader executes the already-built Dev harness and retains its named-assertion/control checks.
+The runner builds and exercises the Core, Release and Dev harnesses and the adapter contracts.
+Ordinary Release and Dev payloads use separate builds from the harness payloads. The verifier
+checks the evaluated output paths and exercises carrier export only in an isolated fixture. The
+held 1.6 carrier's SHA-256 and mtime must remain unchanged. The publication build omits the dev
+suffix and uses independent output and intermediate slots.
 
-These are deterministic duplicate-command reductions, not a claimed speedup. Keep separate configurations,
-compile constants, dependency variants and execution processes. Final clean release identity still needs
-its own build after committing; verification's -dev bytes are not the release payload.
+Each invocation keeps full gate logs, Dev output and `summary.json` under a new
+`dist/verification` directory or a fresh `--log-directory`. The summary records source state,
+configuration, result, exit code and elapsed time. `action` describes what ran and is null
+for a BLOCKED gate; `retry_hint` is separate guidance. Failed dependencies block their gates
+without skipping independent content, licence and metadata checks.
 
-Each invocation retains complete group logs, Dev output and summary.json under a new dist/verification
-directory, or the supplied -LogDirectory. The summary records source/dirty inputs, configuration,
-exit and elapsed time. Its action field contains the invoked scriptblock text, including its flags
-and variable references; it is null for a BLOCKED group. retry_hint is separate recovery guidance,
-not an execution record. Older command fields held that retry text; use their full logs and source
-actions to establish execution. Failed dependencies block only groups that need them; independent
-content/license/identity checks still run. CI uploads the complete logs even on failure. Historical
-gate names remain searchable although setup/build/execute groups no longer target a fixed gate count.
+In CI, `--ci-mode --ci-projection-dir dist/ci-artifacts/<run-id>` emits only structured gate
+status to the console. An always-run step validates the projection before upload, including when
+a gate fails. Only the verified `ci-summary.json` can leave the runner. Raw logs, fixture output,
+the evidence footer and `dist/recovery` are excluded. A run without a verified projection uploads nothing.
 
 NuGet download caching is shared CI practice; stale bin/obj output is not cached as proof.
 The same method can serve a consumer's distinct project variants, but FL's Core, public-author,
@@ -151,12 +171,12 @@ Do not create a tag or relax ancestry checks just to invoke the formal cloud pat
 
 Under later explicit cloud authorization:
 1. Push/review the FL branch and PR; main CI and the full-history privacy gate must pass.
-2. Resolve the actual final main SHA, then create v0.8.0-rc2 there. The existing ordered-tag/ancestry
-   checks remain. Release CI verifies again, runs privacy, builds a clean base-version Release payload,
+2. Resolve the actual final main SHA, then create v0.8.0-rc2 there. Release CI uses the Node tag/ancestry and rc-chain guard,
+   verifies again, runs full-history privacy, builds an isolated clean base-version Release payload,
    stages it and publishes a CI-built prerelease asset with make_latest=false.
 3. US selects that actual repo/tag/full SHA/asset and records its compiler/runtime input. Run US CI,
    review/main integration, then its v0.6.0-rc1 publication.
-4. Execute the existing post-release verification against the real asset.
+4. The workflow runs the Node post-release verification against the published asset and its server-computed digest.
 
 The DLL's base ProductVersion and About.xml remain0.8.0; the tag/archive owns rc2 identity and the DLL
 embeds source HEAD. Keeping the same suffix for rc/final tags preserves the tested-rc/final byte rule.

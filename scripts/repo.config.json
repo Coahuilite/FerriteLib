@@ -1,0 +1,19 @@
+{
+  "productType": "rimworld-library-mod",
+  "packageId": "coahuilite.ferritelib",
+  "repository": "Coahuilite/FerriteLib",
+  "licenseSha256": "71b96808d967417bce548b8159ed0409909763cc4371575ccf58455de044f968",
+  "privacy": {
+    "filenamePolicy": "substring",
+    "acceptedAutomationIdentities": [
+      "worker <worker@localhost>"
+    ],
+    "historyExceptionsFile": null,
+    "requireStagedCleanMatch": false,
+    "requireRemoteOnPrePush": true
+  },
+  "release": {
+    "enforceRcChain": true,
+    "assetPrefix": "FerriteLib"
+  }
+}

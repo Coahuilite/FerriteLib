@@ -1,3 +1,4 @@
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 # Shared tag/build/source identity for the GitHub and Steam channels.
 # Staging still owns measured configuration, payload identity and the closed file set.
 function Get-FerriteReleaseVersion {

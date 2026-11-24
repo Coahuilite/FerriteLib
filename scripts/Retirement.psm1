@@ -1,3 +1,4 @@
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 # Retire only an explicitly selected output or synthetic fixture. The ordinary clone/runner
 # defaults to its own ignored recovery directory; a managed run supplies its authorized root.
 function New-FerriteRecoverySlot {
@@ -26,12 +27,36 @@ function New-FerriteRecoverySlot {
     $slot = Join-Path $recovery ([guid]::NewGuid().ToString('N'))
     $destination = Join-Path $slot ([IO.Path]::GetFileName($source))
     $null = New-Item -ItemType Directory -Path $slot -ErrorAction Stop
+    $pending = [Collections.Generic.Stack[System.IO.FileSystemInfo]]::new()
+    $pending.Push((Get-Item -LiteralPath $source -Force -ErrorAction Stop))
+    $files = @(while ($pending.Count -gt 0) {
+        $item = $pending.Pop()
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Retirement cannot follow a reparse point: $($item.FullName)"
+        }
+        if ($item -is [IO.DirectoryInfo]) {
+            foreach ($child in $item.EnumerateFileSystemInfos()) { $pending.Push($child) }
+        } else {
+            $relativeFile = [IO.Path]::GetRelativePath($source, $item.FullName)
+            [ordered]@{
+                original_path = $item.FullName
+                retained_path = if ($relativeFile -eq '.') { $destination } else { Join-Path $destination $relativeFile }
+                sha256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+                bytes = $item.Length
+            }
+        }
+    })
+    [long]$totalBytes = 0
+    foreach ($entry in $files) { $totalBytes += $entry.bytes }
     $manifest = [ordered]@{
         original_path = $source
         retained_path = $destination
         reason = $Reason
         recorded_at_utc = [DateTime]::UtcNow.ToString('o')
-    } | ConvertTo-Json
+        file_count = $files.Count
+        total_bytes = $totalBytes
+        files = $files
+    } | ConvertTo-Json -Depth 5
     [IO.File]::WriteAllText((Join-Path $slot 'RESTORE-MANIFEST.json'), $manifest)
     $destination
 }

@@ -10,6 +10,10 @@ on:
   pull_request:
     branches: [main]
 
+defaults:
+  run:
+    shell: pwsh
+
 permissions:
   contents: read
 
@@ -23,11 +27,16 @@ jobs:
   gates:
     runs-on: windows-latest
     env:
-      FERRITE_RETIRE_ROOT: ${{ github.workspace }}/dist/verification/recovery
+      FERRITE_RETIRE_ROOT: ${{ github.workspace }}/dist/recovery
     # A hung runner should burn 10, not the 360 default.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -45,13 +54,26 @@ jobs:
           restore-keys: ${{ runner.os }}-fl-nuget-
 
       - name: Verify complete Core, Release, Dev and adapter contracts
+        id: verify
         shell: pwsh
-        run: ./scripts/verify-local.ps1 -EvidenceFooter -LogDirectory dist/verification/ci
+        run: node scripts/verify-local.mjs --evidence-footer --ci-mode --ci-projection-dir "dist/ci-artifacts/${{ github.run_id }}"
 
-      - name: Retain complete verification logs
+      - name: Verify the outbound projection
+        id: projection
         if: always()
+        shell: pwsh
+        env:
+          PROJECTION_CREATED: ${{ steps.verify.outputs.projection-created }}
+        run: |
+          if ($env:PROJECTION_CREATED -ne 'true') { throw 'This run did not create a fresh CI projection.' }
+          node scripts/verify-local.mjs --verify-ci-projection "dist/ci-artifacts/${{ github.run_id }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "projection-verified=true" >> $env:GITHUB_OUTPUT
+
+      - name: Retain the verified CI projection
+        if: always() && steps.projection.outcome == 'success' && steps.projection.outputs.projection-verified == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: fl-verification-${{ github.run_id }}
-          path: dist/verification/
-          if-no-files-found: warn
+          path: dist/ci-artifacts/${{ github.run_id }}/
+          if-no-files-found: error

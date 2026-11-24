@@ -68,9 +68,9 @@ The [developer-tools contract](docs/openspec/specs/contracts/developer-tools/spe
 
 Use [build guidance](docs/build-and-debug.md) and the [0.9 target guide](docs/development/0.9/tools.md). Preserve default net472/1.6, explicit RimWorld17 and Neutral entries; stage the actual target or Dual. One target does not certify the other. Normal Release includes dormant FER_TOOLS, FER_TEST is for existing harness builds only, and legacy FER_DEV keeps its own conditions.
 
-- Use pwsh 7, including child processes. Never invoke Windows PowerShell 5.x.
+- Use the Node script entry points for new work (Node 22 in CI) and pwsh 7 for PowerShell scripts and native metadata readers, including child processes. Never invoke Windows PowerShell 5.x. Retained PowerShell entries and the default hook for an existing clone do not require Node.
 - Select relevant existing checks; no new unit tests, cases or equivalent probes. Reuse valid evidence. Stub/headless success does not establish actual game lifecycle, input, drawing or end-to-end acceptance.
-- Keep target/configuration outputs isolated and serialize shared stub/staging writers. Never overwrite a held carrier to verify it. `scripts/export-carrier.ps1` is an explicit Release delivery action, not a check. Read assembly metadata in a child process or copy to avoid locks; committed HEAD does not identify dirty input, and a docs-only commit does not rebuild a held stage.
+- Keep target/configuration outputs isolated and serialize shared stub/staging writers. Never overwrite a held carrier to verify it. `scripts/export-carrier.mjs` and the retained `scripts/export-carrier.ps1` are explicit Release delivery actions, not checks. Read assembly metadata in a child process or copy to avoid locks; committed HEAD does not identify dirty input, and a docs-only commit does not rebuild a held stage.
 - Use byte integrity for held deliveries, not ordinary document reads or runtime behavior. Preserve the published 0.8 load path and canonical stubs, the named closed-set and content/licence checks, measured package configuration and channel identity rules. Consumers select an explicit supported artifact and never ship a second FL DLL.
 
 ## Repository records
@@ -83,5 +83,5 @@ Root `HANDOFF.md` is locally ignored and only for a one-time handoff with an act
 
 - This repository stands alone. Another repository is read-only, and only when the maintainer names it for the session; writing requires explicit authorization. Local commits follow task authorization. Remote configuration, push, tag, release and registry publication also require explicit maintainer authorization.
 - No personal absolute paths, tokens, private log excerpts, `PublishedFileId.txt` values or sibling-checkout references in tracked files. Transcribe checkable consumer evidence; include a public permalink where available.
-- Before push, run `scripts/privacy-audit.ps1 -FullHistory` over the complete reachable range per the [privacy gate](docs/push-privacy-gate.md). Privacy success is not build, gameplay or release acceptance.
-- Nothing under `scripts/` writes outside the repository. Keep build and package artifacts under `dist/`; no script copies, links or junctions anything into `Mods/`.
+- Before push, run `node scripts/privacy-audit.mjs --full-history` (or the retained `pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory`) over the complete reachable range per the [privacy gate](docs/push-privacy-gate.md). Privacy success is not build, gameplay or release acceptance.
+- Scripts write inside the repository by default; an explicitly authorized same-volume `FERRITE_RETIRE_ROOT` may receive retained outputs and recovery manifests. Keep build and package artifacts under `dist/`; no script copies, links or junctions anything into `Mods/`.

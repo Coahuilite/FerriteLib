@@ -1,9 +1,17 @@
 #!/bin/sh
-# Install this clone's automatic full-history gate with install-hooks.ps1.
+# An unset local runtime key preserves the legacy no-Node entry.
 root=$(git rev-parse --show-toplevel) || exit 1
-pwsh -NoProfile -File "$root/scripts/privacy-audit.ps1" -FullHistory < /dev/null
+runtime=$(git config --local --get coahuilite.privacyHookRuntime)
+config_code=$?
+case "$config_code:$runtime" in
+    1:) pwsh -NoProfile -File "$root/scripts/privacy-audit.ps1" -FullHistory < /dev/null ;;
+    0:node) node "$root/scripts/privacy-audit.mjs" --full-history < /dev/null ;;
+    *)
+        echo "pre-push: invalid local coahuilite.privacyHookRuntime; expected node or an unset key." >&2
+        exit 2 ;;
+esac
 code=$?
-if [ $code -ne 0 ]; then
+if [ "$code" -ne 0 ]; then
     echo "pre-push: privacy audit failed (exit $code); push blocked." >&2
 fi
-exit $code
+exit "$code"

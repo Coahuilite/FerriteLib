@@ -54,6 +54,7 @@ param(
     # is an empty or foreign scan, not a clean tree.
     [int]$MinimumRepoFiles = 10
 )
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 

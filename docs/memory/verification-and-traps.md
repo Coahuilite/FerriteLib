@@ -2,14 +2,16 @@
 
 - **Owner:** FerriteLib verification maintainer; individual native and consumer acceptance stays with its assigned owner.
 - **Applicability:** 0.9.x evidence selection, including inherited net472/stub instrumentation; historical examples apply only to their recorded candidate and lane.
-- **Authoritative sources:** [Build and debug](../build-and-debug.md), [implementation and deviations](../openspec/implementation.md), [active lessons](../../LESSONS.md), [mutation evidence](../../tools/mutation/README.md), and the selected existing harness and adapter.
+- **Authoritative sources:** [Build and debug](../build-and-debug.md), [implementation and deviations](../openspec/implementation.md), [active lessons](../../LESSONS.md), [historical mutation evidence](../development/0.7/05-api-contract.md), and the selected existing harness and adapter.
 - **Review triggers:** A fixture, ruler, event policy, selected build/host or diagnostic channel changes; a positive control fails; or native evidence contradicts the model.
 
 ## Choose an observation that can distinguish the two states
 
 A source trace, an isolated build, managed stub execution, an installed game trial and a reported end-user result answer different questions. Report only the selected target, fixed carrier, real caller and observed interaction. Read the first consumer binding, not only the final assembly census. In the scoped RW 1.6 r5 pair (`a9d9f5f` FL / `2b1a215` consumer), later recorder candidates were separate; same-Host Repaint position was observed, not business-click correctness or performance attribution. Reuse the [implementation map](../openspec/implementation.md) for scoped evidence; retain the [open native and CI items](../../TODO.md).
 
-Observe input during input events and presentation during real Repaint; do not make a click helper paint. An earlier suite failure says nothing about lanes never reached. Distinguish a named failing assertion from a setup, build, channel or wrong-carrier failure. A guard green on both sides protects a boundary but does not prove the repaired mechanic. Check actual production entry, selected scheme/ruler/fixture, applicable positive control and exit status. Reset measured accumulators or compare a delta; another lane's findings can otherwise satisfy the assertion. A green exit with the expected observation absent is not proof. For mutation evidence, identify the actual command, unchanged watched carrier versus linked driver, restore bytes and comparable rebuilt baseline using the existing battery and its documented authority.
+Observe input during input events and presentation during real Repaint; do not make a click helper paint. An earlier suite failure says nothing about lanes never reached. Distinguish a named failing assertion from a setup, build, channel or wrong-carrier failure. A guard green on both sides protects a boundary but does not prove the repaired mechanic. Check actual production entry, selected scheme/ruler/fixture, applicable positive control and exit status. Reset measured accumulators or compare a delta; another lane's findings can otherwise satisfy the assertion. A green exit with the expected observation absent is not proof. For mutation evidence, identify the actual command, unchanged watched carrier versus linked driver, restore bytes and comparable rebuilt baseline from the historical record. The retired mutation battery is not an active verifier.
+
+Use the Node verifier for current work. Local gate logs and the evidence footer are private; CI uploads only its independently validated gate projection, never the recovery tree. The retained PowerShell verifier still runs without Node.
 
 ## net472, text and geometry traps
 

@@ -14,6 +14,10 @@ on:
     tags:
       - 'v*'
 
+defaults:
+  run:
+    shell: pwsh
+
 permissions:
   contents: write   # creating a GitHub Release
 
@@ -21,13 +25,18 @@ jobs:
   release:
     runs-on: windows-latest
     env:
-      FERRITE_RETIRE_ROOT: ${{ github.workspace }}/dist/verification/recovery
+      FERRITE_RETIRE_ROOT: ${{ github.workspace }}/dist/recovery
     # Bound hung runners; elapsed time depends on restore and the actual contract inventory.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the ancestry check below needs origin/main, not a depth-1 clone
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -41,59 +50,10 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = $env:RELEASE_TAG
-
-          # 1. Shape. Prereleases are rc-only (maintainer decision, 2026-09-05): every iteration
-          #    before the release takes a tag vBASE-rcN, N starting at 1 and incrementing; a bare
-          #    vBASE is the final release. Other suffixes (-dev, -alpha, -fix1, rc0) are rejected so
-          #    the release page speaks exactly two dialects. SemVer-compatible: rcN is still a valid
-          #    prerelease label, so GitHub's "is this a prerelease" rule and any version parser keep
-          #    working, and rc1 < rc2 < BASE orders correctly.
-          Import-Module ./scripts/Release.Identity.psm1
-          $releaseVersion = Get-FerriteReleaseVersion -Version $tag
-          $base = $releaseVersion.Base
-          $rc = $releaseVersion.Rc
-          Assert-FerriteReleaseAxis -ProjectFile 'Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj' -BaseVersion $base -Configuration Release -Target RimWorld16
-
-          # 3. Tag the merge commit on main, not a feature branch tip: a release whose commit is not
-          #    in main's history is a build of code that is not in the trunk anyone reads.
-          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
-          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main.' }
-          $commit = (git rev-parse 'HEAD^{commit}').Trim()
-          git merge-base --is-ancestor $commit refs/remotes/origin/main
-          if ($LASTEXITCODE -ne 0) { throw "Tag commit $commit is not in origin/main history. Merge to main, then tag." }
-
-          # 4. rc ordering, and the release-equals-tested-rc invariant. Iterations strictly go rc1,
-          #    rc2, ... (a skipped or reused number means a trial was retagged over, which is how
-          #    changelog/artifact mismatches get born). Once any rc exists for a base, the bare
-          #    vBASE must point at the SAME commit as the highest rc: players tested exactly the
-          #    bytes that ship, and "one more fix right before release" becomes rc(N+1) with its own
-          #    trial instead of an untested final tag. Tags are local here because checkout used
-          #    fetch-depth: 0; no network call is made.
-          $maxRc = 0
-          foreach ($t in @(git tag --list "v$base-rc*")) {
-            if (-not $t) { continue }
-            # Exclude the tag being verified: on a checkout of v0.2.0-rc2 the local tag list already
-            # contains rc2 itself, so counting it would demand rc3 and reject every legitimate push.
-            if ($t -eq $tag) { continue }
-            if ($t -match '-rc([1-9]\d*)$') {
-              $n = [int]$Matches[1]
-              if ($n -gt $maxRc) { $maxRc = $n }
-            }
-          }
-          if ($rc) {
-            if ([int]$rc -ne ($maxRc + 1)) {
-              throw "Tag $tag is out of order: highest existing rc for v$base is rc$maxRc, so the next iteration must be v$base-rc$($maxRc + 1)."
-            }
-          } elseif ($maxRc -gt 0) {
-            $lastRcRef = "v$base-rc$maxRc"
-            $lastRcCommit = (git rev-list -n 1 $lastRcRef 2>$null | Select-Object -First 1)
-            if (-not $lastRcCommit) { throw "Cannot resolve $lastRcRef locally; checkout must carry all tags (fetch-depth: 0)." }
-            if ($commit -ne $lastRcCommit.Trim()) {
-              throw "Final release v$base must tag the same commit as $lastRcRef, the exact build testers tried. HEAD is $commit but $lastRcRef was $lastRcCommit. Land the fix, then cut v$base-rc$($maxRc + 1) and trial that."
-            }
-          }
-
+          New-Item -ItemType Directory -Path dist/release-private | Out-Null
+          node scripts/verify-release.mjs --check-tag --tag "$env:RELEASE_TAG" *> dist/release-private/tag.log
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Release tag gate failed.'; exit $LASTEXITCODE }
+          Write-Host 'Release tag gate passed.'
 
       # Download cache only: every graph is restored and every executable is built from source.
       - name: Cache NuGet packages
@@ -103,21 +63,27 @@ jobs:
           key: ${{ runner.os }}-fl-nuget-${{ hashFiles('**/*.csproj') }}
           restore-keys: ${{ runner.os }}-fl-nuget-
 
-      # Order matters. verify-local's Release output in dist/build/Release carries a
-      # -dev version suffix, and pack-release.ps1 refuses to publish that identity. So the gates run
-      # first, on the tree exactly as tagged, and only then is the payload rebuilt as the artifact.
       - name: Verify complete contracts
+        id: verify
         shell: pwsh
-        run: ./scripts/verify-local.ps1 -EvidenceFooter -LogDirectory dist/verification/release
+        run: node scripts/verify-local.mjs --evidence-footer --ci-mode --ci-projection-dir "dist/ci-artifacts/${{ github.run_id }}"
 
       - name: Audit current tree and complete reachable history
         shell: pwsh
-        run: ./scripts/privacy-audit.ps1 -FullHistory
-      # Keep the base suffix for both rc/final tags: the final tag must ship its tested rc bytes.
-      # This final clean identity build remains separate from verification.
+        run: |
+          node scripts/privacy-audit.mjs --full-history *> dist/release-private/privacy.log
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Privacy audit failed.'; exit $LASTEXITCODE }
+          Write-Host 'Privacy audit passed.'
+
+      # The ordinary verifier's -dev output and intermediates are not the release candidate.
       - name: Build the release payload
         shell: pwsh
-        run: dotnet build Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj -c Release -p:VersionSuffix= --no-restore --no-incremental --nologo
+        run: |
+          $output = Join-Path $PWD 'dist/build-publish/Release'
+          $obj = Join-Path $PWD 'dist/build-publish/obj/Release'
+          dotnet build Source/FerriteLib.UiKit/FerriteLib.UiKit.csproj -c Release -p:VersionSuffix= -p:FerriteTestHooks=false "-p:OutputPath=$output/" "-p:IntermediateOutputPath=$obj/" --no-restore --no-incremental --nologo *> dist/release-private/build.log
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Publication build failed.'; exit $LASTEXITCODE }
+          Write-Host 'Publication build passed.'
 
       - name: Pack the release asset
         id: pack
@@ -126,15 +92,16 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          # No -AllowDirtyTree: the runner's checkout is clean by construction, so if this ever trips,
-          # something has written into the tracked tree mid-pipeline and the artifact is unattributable.
-          ./scripts/pack-release.ps1 -Version $env:RELEASE_TAG | Tee-Object -FilePath pack-release.log
+          node scripts/pack-release.mjs --version "$env:RELEASE_TAG" --target RimWorld16 --build-root dist/build-publish --no-build *> dist/release-private/pack.log
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Release pack failed.'; exit $LASTEXITCODE }
           $zip = "dist/github/FerriteLib-$env:RELEASE_TAG.zip"
-          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Expected asset was not produced: $zip" }
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Expected release asset was not produced.' }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify release commit.' }
           "asset=$zip" >> $env:GITHUB_OUTPUT
           "sha256=$hash" >> $env:GITHUB_OUTPUT
-          "commit=$((git rev-parse HEAD))" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
 
       - name: Write the release body
         id: body
@@ -212,7 +179,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/github/FerriteLib-${{ github.ref_name }}.zip
+          files: ${{ steps.pack.outputs.asset }}
           body_path: release-body.md
           draft: false
           # A tag with a prerelease suffix is a prerelease; everything else is a release. No
@@ -231,16 +198,29 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSET_PATH: ${{ steps.pack.outputs.asset }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          ./scripts/verify-release.ps1 -Tag $env:RELEASE_TAG `
-            -Repo "$env:GITHUB_REPOSITORY" `
-            -ZipLocal "dist/github/FerriteLib-$env:RELEASE_TAG.zip"
+          node scripts/verify-release.mjs --tag "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --zip-local "$env:ASSET_PATH" *> dist/release-private/platform.log
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Published-release verification failed.'; exit $LASTEXITCODE }
+          Write-Host 'Published release and asset verified.'
 
-      - name: Retain complete verification logs
+      - name: Verify the outbound projection
+        id: projection
         if: always()
+        shell: pwsh
+        env:
+          PROJECTION_CREATED: ${{ steps.verify.outputs.projection-created }}
+        run: |
+          if ($env:PROJECTION_CREATED -ne 'true') { throw 'This run did not create a fresh CI projection.' }
+          node scripts/verify-local.mjs --verify-ci-projection "dist/ci-artifacts/${{ github.run_id }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "projection-verified=true" >> $env:GITHUB_OUTPUT
+
+      - name: Retain the verified CI projection
+        if: always() && steps.projection.outcome == 'success' && steps.projection.outputs.projection-verified == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: fl-verification-${{ github.run_id }}
-          path: dist/verification/
-          if-no-files-found: warn
+          path: dist/ci-artifacts/${{ github.run_id }}/
+          if-no-files-found: error

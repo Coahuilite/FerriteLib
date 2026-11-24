@@ -111,13 +111,19 @@ For more detail see the [architecture page](docs/architecture.md) and the compos
 
 ## For contributors
 
-The 0.9 target and Dual archive commands are in the connection guide. The retained commands below default to 1.6; that default does not certify 1.7.
+The [build guide](docs/build-and-debug.md) covers the Node entry points, explicit targets and Dual
+archives. Node 22 is the CI baseline; build and assembly-reading lanes also use .NET SDK 10 and
+PowerShell 7. Verification defaults to RimWorld 1.6 and does not certify native 1.7.
 
-```powershell
-pwsh -NoProfile -File scripts/verify-local.ps1                  # gate suite: tests, both build flavors, payload, content-free, licence, identity
-pwsh -NoProfile -File scripts/verify-local.ps1 -PackDev         # also stages dist/dev/FerriteLib (no archive)
-pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory    # full-history privacy gate, run before any push
+```sh
+node scripts/verify-local.mjs
+node scripts/verify-local.mjs --pack-dev
+node scripts/privacy-audit.mjs --full-history
 ```
+
+The original PowerShell 7 entry points remain callable without Node. Clones with an existing
+`scripts/githooks` hook path keep the PowerShell audit until explicitly switched with
+`node scripts/install-hooks.mjs`. Run the full-history audit before any push.
 
 | Document | Purpose |
 | --- | --- |

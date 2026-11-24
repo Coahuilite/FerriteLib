@@ -13,6 +13,7 @@ param(
     [string]$StageDir = 'dist/dev/FerriteLib'
 )
 
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 

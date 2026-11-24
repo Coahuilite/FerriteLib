@@ -1,4 +1,5 @@
 param([string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot))
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use pwsh 7+.' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath($ProjectRoot)
