@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
   batchByUtf16Budget,
   DEFAULT_ARGV_UTF16_BUDGET,
@@ -18,13 +19,13 @@ const UNC_PATTERN_JS = new RegExp(`(${BS.repeat(4)}${UNC_COMPONENT}[${BS}/]${UNC
 const POSIX_HOME_ERE = `(^|[^A-Za-z0-9/:])/ho` + `me/[A-Za-z0-9._-]+`;
 const POSIX_HOME_JS = new RegExp(`(?<![A-Za-z0-9/:])/ho` + `me/[A-Za-z0-9._-]+`);
 const EMAIL_ERE = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}';
-const EMAIL_JS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+export const EMAIL_JS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PUBLISHED_ID_ERE = '<PublishedFileId>[0-9]+';
 const PUBLISHED_ID_JS = /<PublishedFileId>[0-9]+/;
 const BINARY_EXT_RE = /\.(dll|png|jpg|jpeg|gif|tga|bmp|zip|pdb|ttf|otf|mp3|ogg|wav)$/i;
 const NOREPLY_RE = /^[^<]+ <[0-9]+\+[^@]+@users\.noreply\.github\.com>$/;
 const BOT_RE = /^GitHub <noreply@github\.com>$/;
-const ALLOWED_EMAIL_RE = /(users\.noreply\.github\.com|noreply@github\.com|example\.(com|org|net)|localhost|w3\.org)$/i;
+export const ALLOWED_EMAIL_RE = /^(?:noreply@github\.com|[^@]+@(?:users\.noreply\.github\.com|example\.(?:com|org|net)|localhost|w3\.org))$/i;
 
 const CRED_PATTERNS = [
   ['github-classic-pat', 'ghp_[A-Za-z0-9]{36}', /ghp_[A-Za-z0-9]{36}/],
@@ -43,21 +44,64 @@ function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
 export function extractPngMetadataChunks(bytes) {
   const texts = [];
   const names = [];
-  if (bytes.length < 8) return { text: '', names };
+  if (!Buffer.isBuffer(bytes) || bytes.length < 8 || !bytes.subarray(0, 8).equals(PNG_SIG)) {
+    return { text: '', names };
+  }
   let i = 8;
   while (i + 12 <= bytes.length) {
-    const len = bytes.readInt32BE(i);
-    if (len < 0 || i + 12 + len > bytes.length) break;
+    const len = bytes.readUInt32BE(i);
+    if (len > bytes.length - i - 12) break;
     const type = bytes.subarray(i + 4, i + 8).toString('ascii');
-    if (type === 'IDAT') break;
-    if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt' || type === 'eXIf') {
+    const data = bytes.subarray(i + 8, i + 8 + len);
+    if (type === 'tEXt') {
       names.push(type);
-      const sliceLen = Math.min(len, 4096);
-      texts.push(`${type}: ${bytes.subarray(i + 8, i + 8 + sliceLen).toString('latin1')}`);
+      texts.push(`${type}: ${data.toString('latin1')}`);
+    } else if (type === 'zTXt') {
+      names.push(type);
+      const nul = data.indexOf(0);
+      if (nul >= 0 && nul + 2 <= data.length && data[nul + 1] === 0) {
+        const keyword = data.subarray(0, nul).toString('latin1');
+        try {
+          texts.push(`${type}: ${keyword}\0${zlib.inflateSync(data.subarray(nul + 2)).toString('latin1')}`);
+        } catch {
+          texts.push(`${type}: ${data.toString('latin1')}`);
+        }
+      } else {
+        texts.push(`${type}: ${data.toString('latin1')}`);
+      }
+    } else if (type === 'iTXt') {
+      names.push(type);
+      const nul1 = data.indexOf(0);
+      const compFlag = nul1 >= 0 && nul1 + 2 < data.length ? data[nul1 + 1] : 0;
+      const compMethod = nul1 >= 0 && nul1 + 2 < data.length ? data[nul1 + 2] : 0;
+      const nul2 = nul1 >= 0 ? data.indexOf(0, nul1 + 3) : -1;
+      const nul3 = nul2 >= 0 ? data.indexOf(0, nul2 + 1) : -1;
+      if (nul3 >= 0) {
+        const header = data.subarray(0, nul3 + 1).toString('utf8');
+        const payload = data.subarray(nul3 + 1);
+        if (compFlag === 1 && compMethod === 0) {
+          try {
+            texts.push(`${type}: ${header}\n${zlib.inflateSync(payload).toString('utf8')}`);
+          } catch {
+            texts.push(`${type}: ${data.toString('utf8')}`);
+          }
+        } else {
+          texts.push(`${type}: ${header}\n${payload.toString('utf8')}`);
+        }
+      } else {
+        texts.push(`${type}: ${data.toString('utf8')}`);
+      }
+    } else if (type === 'eXIf' || type === 'caBX') {
+      names.push(type);
+      const extracted = extractPrintableStrings(data, 4).join('\n');
+      if (extracted) texts.push(`${type}: ${extracted}`);
     }
+    if (type === 'IEND') break;
     i += 12 + len;
   }
   return { text: texts.join('\n'), names };
@@ -77,19 +121,20 @@ export function extractPrintableStrings(bytes, minLen = 6) {
   }
   if (run.length >= minLen) out.push(run);
 
-  run = '';
-  const evenLen = bytes.length - (bytes.length % 2);
-  for (let i = 0; i < evenLen; i += 2) {
-    const lo = bytes[i];
-    const hi = bytes[i + 1];
-    if (hi === 0 && lo >= 32 && lo <= 126) {
-      run += String.fromCharCode(lo);
-    } else {
-      if (run.length >= minLen) out.push(run);
-      run = '';
+  for (const startOffset of [0, 1]) {
+    run = '';
+    for (let i = startOffset; i + 1 < bytes.length; i += 2) {
+      const lo = bytes[i];
+      const hi = bytes[i + 1];
+      if (hi === 0 && lo >= 32 && lo <= 126) {
+        run += String.fromCharCode(lo);
+      } else {
+        if (run.length >= minLen) out.push(run);
+        run = '';
+      }
     }
+    if (run.length >= minLen) out.push(run);
   }
-  if (run.length >= minLen) out.push(run);
   return out;
 }
 
@@ -117,6 +162,10 @@ export function scanBinaryBufferForPrivacy(bytes, fileLabel, isPng) {
     if (re.test(combined)) {
       hits.push(`${fileLabel}: ${label}`);
     }
+  }
+  const emailMatches = combined.match(EMAIL_JS) || [];
+  if (emailMatches.some((email) => !ALLOWED_EMAIL_RE.test(email))) {
+    hits.push(`${fileLabel}: non-placeholder email (value withheld)`);
   }
   return hits;
 }
@@ -470,7 +519,14 @@ export async function runPrivacyAudit(options) {
       if (!fs.existsSync(full)) continue;
       bytes = fs.readFileSync(full);
     }
-    const binHits = scanBinaryBufferForPrivacy(bytes, b, /\.png$/i.test(b));
+    const isPng = /\.png$/i.test(b);
+    if (isPng) {
+      const meta = extractPngMetadataChunks(bytes);
+      if (meta.names.length > 0) {
+        log(`  [chunk] ${b}: metadata chunks: ${[...new Set(meta.names)].join(', ')}`);
+      }
+    }
+    const binHits = scanBinaryBufferForPrivacy(bytes, b, isPng);
     for (const h of binHits) failures.push(`vector4 ${h}`);
   }
   log(`vector4 (binary metadata): ${binaries.length} file(s) scanned`);

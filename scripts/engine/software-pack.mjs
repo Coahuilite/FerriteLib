@@ -6,7 +6,7 @@ import {
   readAndValidateZipBuffer,
 } from './archive.mjs';
 import { ExclusiveDraft, promoteImmutableDirectory } from './dist-stage.mjs';
-import { scanBinaryBufferForPrivacy } from './privacy-core.mjs';
+import { scanBinaryBufferForPrivacy, EMAIL_JS, ALLOWED_EMAIL_RE } from './privacy-core.mjs';
 import { sha256Buffer, sha256File } from './runtime.mjs';
 
 const PUBLIC_TEXT_FORBIDDEN_RE = [
@@ -86,6 +86,55 @@ export function extractPeCodeViewRsdsPaths(buf) {
   return paths;
 }
 
+function auditPublicEntryBytes(entryName, data, entryLabel, nestedZipCheck, violations) {
+  if (nestedZipCheck && /\.zip$/i.test(entryName)) {
+    const nested = auditPublicArchiveBytes(data, {
+      expectedExactFiles: null,
+      nestedZipCheck: false,
+      label: entryLabel,
+    });
+    violations.push(...nested.violations);
+    return;
+  }
+
+  if (isPeBinary(data)) {
+    const rsds = extractPeCodeViewRsdsPaths(data);
+    for (const p of rsds) {
+      for (const [rule, re] of PUBLIC_TEXT_FORBIDDEN_RE) {
+        if (re.test(p)) {
+          violations.push(`${entryLabel}: PE CodeView RSDS hit ${rule} (path withheld)`);
+        }
+      }
+    }
+    const binHits = scanBinaryBufferForPrivacy(data, entryLabel, false);
+    violations.push(...binHits);
+    return;
+  }
+
+  if (/\.png$/i.test(entryName)) {
+    const pngHits = scanBinaryBufferForPrivacy(data, entryLabel, true);
+    violations.push(...pngHits);
+    return;
+  }
+
+  // Non-PE text entries: check content privacy including non-placeholder emails.
+  if (!data.includes(0)) {
+    const text = data.toString('utf8');
+    for (const [rule, re] of PUBLIC_TEXT_FORBIDDEN_RE) {
+      if (re.test(text)) {
+        violations.push(`${entryLabel}: text privacy hit ${rule}`);
+      }
+    }
+    const emails = text.match(EMAIL_JS) || [];
+    if (emails.some((email) => !ALLOWED_EMAIL_RE.test(email))) {
+      violations.push(`${entryLabel}: text privacy hit non-placeholder email (value withheld)`);
+    }
+  } else {
+    const binHits = scanBinaryBufferForPrivacy(data, entryLabel, false);
+    violations.push(...binHits);
+  }
+}
+
 export function auditPublicArchiveBytes(zipBuffer, {
   expectedExactFiles = null,
   nestedZipCheck = true,
@@ -106,52 +155,30 @@ export function auditPublicArchiveBytes(zipBuffer, {
   }
 
   for (const entry of fileEntries) {
-    const entryLabel = `${label}!${entry.name}`;
-    if (nestedZipCheck && /\.zip$/i.test(entry.name)) {
-      const nested = auditPublicArchiveBytes(entry.data, {
-        expectedExactFiles: null,
-        nestedZipCheck: false,
-        label: entryLabel,
-      });
-      violations.push(...nested.violations);
-      continue;
-    }
-
-    if (isPeBinary(entry.data)) {
-      const rsds = extractPeCodeViewRsdsPaths(entry.data);
-      for (const p of rsds) {
-        for (const [rule, re] of PUBLIC_TEXT_FORBIDDEN_RE) {
-          if (re.test(p)) {
-            violations.push(`${entryLabel}: PE CodeView RSDS hit ${rule} (path withheld)`);
-          }
-        }
-      }
-      const binHits = scanBinaryBufferForPrivacy(entry.data, entryLabel, false);
-      violations.push(...binHits);
-      continue;
-    }
-
-    if (/\.png$/i.test(entry.name)) {
-      const pngHits = scanBinaryBufferForPrivacy(entry.data, entryLabel, true);
-      violations.push(...pngHits);
-      continue;
-    }
-
-    // Non-PE text entries: check content privacy.
-    if (!entry.data.includes(0)) {
-      const text = entry.data.toString('utf8');
-      for (const [rule, re] of PUBLIC_TEXT_FORBIDDEN_RE) {
-        if (re.test(text)) {
-          violations.push(`${entryLabel}: text privacy hit ${rule}`);
-        }
-      }
-    } else {
-      const binHits = scanBinaryBufferForPrivacy(entry.data, entryLabel, false);
-      violations.push(...binHits);
-    }
+    auditPublicEntryBytes(entry.name, entry.data, `${label}!${entry.name}`, nestedZipCheck, violations);
   }
 
   return { ok: violations.length === 0, entryCount: fileEntries.length, violations };
+}
+
+export function auditPublicDirectoryBytes(dirPath, label = 'stage') {
+  const absDir = path.resolve(dirPath);
+  const violations = [];
+  let entryCount = 0;
+  const walk = (cur) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        entryCount += 1;
+        const rel = path.relative(absDir, full).replace(/\\/g, '/');
+        auditPublicEntryBytes(rel, fs.readFileSync(full), `${label}/${rel}`, false, violations);
+      }
+    }
+  };
+  walk(absDir);
+  return { ok: violations.length === 0, entryCount, violations };
 }
 
 export function packPublicSoftwareRelease({

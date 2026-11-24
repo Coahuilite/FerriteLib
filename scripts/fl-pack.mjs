@@ -220,6 +220,7 @@ export function stagePackage(o, { immutable = false, expectedCommit = null } = {
       expectedExactFiles: ['About/About.xml', 'LoadFolders.xml', 'LICENSE', 'version.txt', ...payloads.map((p) => p.relativePath)],
       createZip, zipTargetPath: archive,
       excludeRecoveryInside: [path.join(root, 'dist/ci-artifacts')],
+      auditReleaseBytes: flavor !== 'dev',
     };
     if (statIfPresent(delivery)) {
       if (!fs.lstatSync(delivery).isDirectory()) throw new Error('Package delivery slot is not a directory.');

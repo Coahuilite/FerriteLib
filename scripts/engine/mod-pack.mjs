@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createDeterministicZipFromDirectory } from './archive.mjs';
 import { ExclusiveDraft, promoteReusableDeliverySlot } from './dist-stage.mjs';
+import { auditPublicArchiveBytes, auditPublicDirectoryBytes } from './software-pack.mjs';
 import { runGitSync, sha256File, toPosixRel } from './runtime.mjs';
 
 export function pruneModXmlForVersions(aboutXmlText, loadFoldersXmlText, versions) {
@@ -153,6 +154,7 @@ export function stageModPackage({
   includeRootEntryInZip = false,
   utcTimestamp = null,
   excludeRecoveryInside = [],
+  auditReleaseBytes = false,
 }) {
   const absRoot = path.resolve(repoRoot);
   const aboutPath = path.join(absRoot, 'About', 'About.xml');
@@ -254,6 +256,19 @@ export function stageModPackage({
         includeRootEntry: includeRootEntryInZip,
         utcTimestamp: ts,
       });
+    }
+
+    if (auditReleaseBytes) {
+      const byteAudit = createZip
+        ? auditPublicArchiveBytes(fs.readFileSync(zipCandidatePath), {
+            expectedExactFiles: null,
+            nestedZipCheck: true,
+            label: path.basename(zipTargetPath),
+          })
+        : auditPublicDirectoryBytes(candidateDir, topLevelFolder);
+      if (!byteAudit.ok) {
+        throw new Error(`Post-build release byte privacy gate failed:\n${byteAudit.violations.join('\n')}`);
+      }
     }
 
     const promoted = promoteReusableDeliverySlot({

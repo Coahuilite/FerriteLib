@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 
-export const ENGINE_VERSION = '1.0.0';
+export const ENGINE_VERSION = '1.0.1';
 export const DEFAULT_ARGV_UTF16_BUDGET = 24000;
 
 export function parseCliArgs(argv) {
