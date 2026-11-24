@@ -30,7 +30,7 @@ export const ALLOWED_EMAIL_RE = /^(?:noreply@github\.com|[^@]+@(?:users\.noreply
 export const CRED_PATTERNS = [
   ['github-classic-pat', 'ghp_[A-Za-z0-9]{36}', /ghp_[A-Za-z0-9]{36}/],
   ['github-fine-grained', 'github_pat_[A-Za-z0-9_]{20,}', /github_pat_[A-Za-z0-9_]{20,}/],
-  ['openai-style-key', 'sk-[A-Za-z0-9_-]{20,}', /sk-[A-Za-z0-9_-]{20,}/],
+  ['openai-style-key', '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}', /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/],
   ['aws-access-key', '(AKIA|ASIA)[0-9A-Z]{16}', /(?:AKIA|ASIA)[0-9A-Z]{16}/],
   ['private-key-block', `${'-----'}BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----`, new RegExp(`${'-----'}BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----`)],
 ];
