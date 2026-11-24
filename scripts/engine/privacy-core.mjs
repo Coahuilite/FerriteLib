@@ -11,29 +11,58 @@ import {
 
 const BS = String.fromCharCode(92);
 const PATH_PATTERN_ERE = '(^|[^A-Za-z0-9/:\\\\])[A-Za-z]:[\\\\/]{1,2}';
-const PATH_PATTERN_JS = /(?<![A-Za-z0-9/:\\])[A-Za-z]:[\\/]{1,2}/;
+export const PATH_PATTERN_JS = /(?<![A-Za-z0-9/:\\])[A-Za-z]:[\\/]{1,2}/;
 const UNC_COMPONENT = `[^\\]\\[(){}\\s${BS}${BS}/"'|<>?*:;=,+]+`;
 const UNC_COMPONENT_ERE = `[^][(){}[:space:]${BS}${BS}/"'|<>?*:;=,+]+`;
 const UNC_PATTERN_ERE = `(${BS.repeat(4)}${UNC_COMPONENT_ERE}[${BS}/]${UNC_COMPONENT_ERE}|${BS.repeat(4)}[?.]${BS.repeat(2)}(UNC${BS.repeat(2)}|[A-Za-z]:))`;
-const UNC_PATTERN_JS = new RegExp(`(${BS.repeat(4)}${UNC_COMPONENT}[${BS}/]${UNC_COMPONENT}|${BS.repeat(4)}[?.]${BS.repeat(2)}(UNC${BS.repeat(2)}|[A-Za-z]:))`);
+export const UNC_PATTERN_JS = new RegExp(`(${BS.repeat(4)}${UNC_COMPONENT}[${BS}${BS}/]${UNC_COMPONENT}|${BS.repeat(4)}[?.]${BS.repeat(2)}(UNC${BS.repeat(2)}|[A-Za-z]:))`);
 const POSIX_HOME_ERE = `(^|[^A-Za-z0-9/:])/ho` + `me/[A-Za-z0-9._-]+`;
-const POSIX_HOME_JS = new RegExp(`(?<![A-Za-z0-9/:])/ho` + `me/[A-Za-z0-9._-]+`);
+export const POSIX_HOME_JS = new RegExp(`(?<![A-Za-z0-9/:])/ho` + `me/[A-Za-z0-9._-]+`);
 const EMAIL_ERE = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}';
 export const EMAIL_JS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PUBLISHED_ID_ERE = '<PublishedFileId>[0-9]+';
-const PUBLISHED_ID_JS = /<PublishedFileId>[0-9]+/;
+export const PUBLISHED_ID_JS = /<PublishedFileId>[0-9]+/;
 const BINARY_EXT_RE = /\.(dll|png|jpg|jpeg|gif|tga|bmp|zip|pdb|ttf|otf|mp3|ogg|wav)$/i;
 const NOREPLY_RE = /^[^<]+ <[0-9]+\+[^@]+@users\.noreply\.github\.com>$/;
 const BOT_RE = /^GitHub <noreply@github\.com>$/;
 export const ALLOWED_EMAIL_RE = /^(?:noreply@github\.com|[^@]+@(?:users\.noreply\.github\.com|example\.(?:com|org|net)|localhost|w3\.org))$/i;
 
-const CRED_PATTERNS = [
+export const CRED_PATTERNS = [
   ['github-classic-pat', 'ghp_[A-Za-z0-9]{36}', /ghp_[A-Za-z0-9]{36}/],
   ['github-fine-grained', 'github_pat_[A-Za-z0-9_]{20,}', /github_pat_[A-Za-z0-9_]{20,}/],
-  ['openai-style-key', 'sk-[A-Za-z0-9]{20,}', /sk-[A-Za-z0-9]{20,}/],
-  ['aws-access-key', 'AKIA[0-9A-Z]{16}', /AKIA[0-9A-Z]{16}/],
+  ['openai-style-key', 'sk-[A-Za-z0-9_-]{20,}', /sk-[A-Za-z0-9_-]{20,}/],
+  ['aws-access-key', '(AKIA|ASIA)[0-9A-Z]{16}', /(?:AKIA|ASIA)[0-9A-Z]{16}/],
   ['private-key-block', `${'-----'}BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----`, new RegExp(`${'-----'}BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----`)],
 ];
+
+export function resolveRuntimeIdentity() {
+  let username = process.env.USERNAME?.trim() || process.env.USER?.trim() || '';
+  let usernameSource = username ? 'env' : '';
+  if (!username) {
+    try {
+      username = os.userInfo().username?.trim() || '';
+      if (username) usernameSource = 'os.userInfo';
+    } catch {}
+  }
+  if (!username) {
+    const profile = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
+    const base = profile && path.isAbsolute(profile) ? path.basename(profile).trim() : '';
+    if (base) {
+      username = base;
+      usernameSource = 'profile-basename';
+    }
+  }
+  let hostname = process.env.COMPUTERNAME?.trim() || '';
+  if (!hostname) {
+    try {
+      hostname = os.hostname()?.trim() || '';
+    } catch {}
+  }
+  if (!username || !hostname) {
+    throw new Error('Cannot determine the effective runtime identities (username/hostname).');
+  }
+  return { username, hostname, usernameSource };
+}
 
 function splitNul(buf) {
   const text = Buffer.isBuffer(buf) ? buf.toString('utf8') : String(buf);
@@ -49,13 +78,24 @@ const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export function extractPngMetadataChunks(bytes) {
   const texts = [];
   const names = [];
+  const parseErrors = [];
   if (!Buffer.isBuffer(bytes) || bytes.length < 8 || !bytes.subarray(0, 8).equals(PNG_SIG)) {
-    return { text: '', names };
+    parseErrors.push('invalid PNG signature');
+    return { text: '', names, parseErrors };
   }
   let i = 8;
-  while (i + 12 <= bytes.length) {
+  let sawIend = false;
+  while (i < bytes.length) {
+    if (i + 12 > bytes.length) {
+      parseErrors.push(`truncated PNG chunk header at offset ${i}`);
+      break;
+    }
     const len = bytes.readUInt32BE(i);
-    if (len > bytes.length - i - 12) break;
+    if (len > bytes.length - i - 12) {
+      const rawType = bytes.subarray(i + 4, i + 8).toString('ascii');
+      parseErrors.push(`truncated PNG chunk '${rawType}' at offset ${i}`);
+      break;
+    }
     const type = bytes.subarray(i + 4, i + 8).toString('ascii');
     const data = bytes.subarray(i + 8, i + 8 + len);
     if (type === 'tEXt') {
@@ -64,47 +104,59 @@ export function extractPngMetadataChunks(bytes) {
     } else if (type === 'zTXt') {
       names.push(type);
       const nul = data.indexOf(0);
-      if (nul >= 0 && nul + 2 <= data.length && data[nul + 1] === 0) {
+      if (nul < 0 || nul + 2 > data.length || data[nul + 1] !== 0) {
+        parseErrors.push('malformed zTXt chunk');
+        texts.push(`${type}: ${data.toString('latin1')}`);
+      } else {
         const keyword = data.subarray(0, nul).toString('latin1');
         try {
           texts.push(`${type}: ${keyword}\0${zlib.inflateSync(data.subarray(nul + 2)).toString('latin1')}`);
         } catch {
-          texts.push(`${type}: ${data.toString('latin1')}`);
+          parseErrors.push('unreadable zTXt compressed stream');
         }
-      } else {
-        texts.push(`${type}: ${data.toString('latin1')}`);
       }
     } else if (type === 'iTXt') {
       names.push(type);
       const nul1 = data.indexOf(0);
-      const compFlag = nul1 >= 0 && nul1 + 2 < data.length ? data[nul1 + 1] : 0;
-      const compMethod = nul1 >= 0 && nul1 + 2 < data.length ? data[nul1 + 2] : 0;
+      const compFlag = nul1 >= 0 && nul1 + 2 < data.length ? data[nul1 + 1] : -1;
+      const compMethod = nul1 >= 0 && nul1 + 2 < data.length ? data[nul1 + 2] : -1;
       const nul2 = nul1 >= 0 ? data.indexOf(0, nul1 + 3) : -1;
       const nul3 = nul2 >= 0 ? data.indexOf(0, nul2 + 1) : -1;
-      if (nul3 >= 0) {
+      if (nul3 < 0 || (compFlag !== 0 && compFlag !== 1)) {
+        parseErrors.push('malformed iTXt chunk');
+        texts.push(`${type}: ${data.toString('utf8')}`);
+      } else {
         const header = data.subarray(0, nul3 + 1).toString('utf8');
         const payload = data.subarray(nul3 + 1);
-        if (compFlag === 1 && compMethod === 0) {
-          try {
-            texts.push(`${type}: ${header}\n${zlib.inflateSync(payload).toString('utf8')}`);
-          } catch {
-            texts.push(`${type}: ${data.toString('utf8')}`);
+        if (compFlag === 1) {
+          if (compMethod !== 0) {
+            parseErrors.push(`unsupported iTXt compression method ${compMethod}`);
+          } else {
+            try {
+              texts.push(`${type}: ${header}\n${zlib.inflateSync(payload).toString('utf8')}`);
+            } catch {
+              parseErrors.push('unreadable iTXt compressed stream');
+            }
           }
         } else {
           texts.push(`${type}: ${header}\n${payload.toString('utf8')}`);
         }
-      } else {
-        texts.push(`${type}: ${data.toString('utf8')}`);
       }
     } else if (type === 'eXIf' || type === 'caBX') {
       names.push(type);
       const extracted = extractPrintableStrings(data, 4).join('\n');
       if (extracted) texts.push(`${type}: ${extracted}`);
     }
-    if (type === 'IEND') break;
     i += 12 + len;
+    if (type === 'IEND') {
+      sawIend = true;
+      break;
+    }
   }
-  return { text: texts.join('\n'), names };
+  if (!sawIend && parseErrors.length === 0) {
+    parseErrors.push('missing PNG IEND terminator');
+  }
+  return { text: texts.join('\n'), names, parseErrors };
 }
 
 export function extractPrintableStrings(bytes, minLen = 6) {
@@ -143,6 +195,9 @@ export function scanBinaryBufferForPrivacy(bytes, fileLabel, isPng) {
   const regions = [];
   if (isPng) {
     const meta = extractPngMetadataChunks(bytes);
+    if (meta.parseErrors.length > 0) {
+      hits.push(`${fileLabel}: unreadable PNG metadata (${meta.parseErrors.join('; ')})`);
+    }
     if (meta.text) regions.push(meta.text);
   } else {
     const strings = extractPrintableStrings(bytes, 6);
@@ -536,15 +591,13 @@ export async function runPrivacyAudit(options) {
   if (hostedCi) {
     log('vector5 (runtime self-anonymity): SKIPPED (explicit hosted CI runner)');
   } else {
-    const rawTokens = new Set();
-    try {
-      const u = os.userInfo().username;
-      if (u && u.length >= 4) rawTokens.add(u);
-    } catch {}
-    const h = os.hostname();
-    if (h && h.length >= 4) rawTokens.add(h);
+    const { username, hostname, usernameSource } = resolveRuntimeIdentity();
+    if (usernameSource === 'profile-basename') {
+      log('vector5: account lookup unavailable; checking OS profile name.');
+    }
+    const rawTokens = new Set([username, hostname]);
     const ignoreTokens = new Set(['runner', 'admin', 'administrator', 'user', 'root', 'localhost', 'desktop', 'laptop', 'workstation']);
-    const tokens = [...rawTokens].filter((t) => !ignoreTokens.has(t.toLowerCase()));
+    const tokens = [...rawTokens].filter((t) => t.length >= 4 && !ignoreTokens.has(t.toLowerCase()));
 
     for (const token of tokens) {
       // Exact case-sensitive fixed string search (NO -i, matching original FL/US/Tools contract).

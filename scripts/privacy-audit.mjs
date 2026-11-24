@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { batchByUtf16Budget, runGitSync, spawnGitStreaming } from './engine/runtime.mjs';
-import { runPrivacyAudit } from './engine/privacy-core.mjs';
+import { runPrivacyAudit, resolveRuntimeIdentity } from './engine/privacy-core.mjs';
 import { options, config, repoRoot, main, git } from './fl-cli.mjs';
 
 
@@ -27,16 +27,12 @@ async function reportPrePush() {
 
 async function auditLegacyRuntimeTokens(o) {
   if (process.env.GITHUB_ACTIONS === 'true' || process.env.TF_BUILD === 'True') return true;
-  let user = '';
-  try { user = os.userInfo().username; } catch { /* Use the effective Windows environment identity below. */ }
-  const host = os.hostname();
-  const effective = [process.env.USERNAME?.trim() ? process.env.USERNAME : user,
-    process.env.COMPUTERNAME?.trim() ? process.env.COMPUTERNAME : host];
-  if (effective.some((token) => !token?.trim())) throw new Error('Cannot determine the effective runtime identities.');
+  const { username, hostname } = resolveRuntimeIdentity();
+  const effective = [username, hostname];
   // The shared core intentionally ignores short/common tokens. Check precisely those original FL
   // tokens it did not check: the legacy contract has no token-length or common-name exemption.
   const ignored = new Set(['runner', 'admin', 'administrator', 'user', 'root', 'localhost', 'desktop', 'laptop', 'workstation']);
-  const scanned = new Set([user, host].filter((t) => t.length >= 4 && !ignored.has(t.toLowerCase())));
+  const scanned = new Set([username, hostname].filter((t) => t.length >= 4 && !ignored.has(t.toLowerCase())));
   const missing = [...new Set(effective)].filter((t) => !scanned.has(t));
   const candidates = o['candidate-list'] && fs.readFileSync(o['candidate-list'], 'utf8').split(/\r?\n/)
     .map((line) => line.trim()).filter(Boolean);

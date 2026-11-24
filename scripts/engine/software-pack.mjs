@@ -6,15 +6,24 @@ import {
   readAndValidateZipBuffer,
 } from './archive.mjs';
 import { ExclusiveDraft, promoteImmutableDirectory } from './dist-stage.mjs';
-import { scanBinaryBufferForPrivacy, EMAIL_JS, ALLOWED_EMAIL_RE } from './privacy-core.mjs';
+import {
+  scanBinaryBufferForPrivacy,
+  EMAIL_JS,
+  ALLOWED_EMAIL_RE,
+  PATH_PATTERN_JS,
+  UNC_PATTERN_JS,
+  POSIX_HOME_JS,
+  PUBLISHED_ID_JS,
+  CRED_PATTERNS,
+} from './privacy-core.mjs';
 import { sha256Buffer, sha256File } from './runtime.mjs';
 
 const PUBLIC_TEXT_FORBIDDEN_RE = [
-  ['personal-path', /(?<![A-Za-z0-9/:\\])[A-Za-z]:[\\/]{1,2}/],
-  ['posix-home', new RegExp(`(?<![A-Za-z0-9/:])/ho` + `me/[A-Za-z0-9._-]+`)],
-  ['github-pat', /ghp_[A-Za-z0-9]{36}/],
-  ['github-fg-pat', /github_pat_[A-Za-z0-9_]{20,}/],
-  ['private-key', new RegExp(`${'-----'}BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----`)],
+  ['personal-path', PATH_PATTERN_JS],
+  ['unc-path', UNC_PATTERN_JS],
+  ['posix-home', POSIX_HOME_JS],
+  ['published-file-id-value', PUBLISHED_ID_JS],
+  ...CRED_PATTERNS.map(([label, , re]) => [`credential '${label}'`, re]),
 ];
 
 export function isPeBinary(buf) {
@@ -86,12 +95,18 @@ export function extractPeCodeViewRsdsPaths(buf) {
   return paths;
 }
 
-function auditPublicEntryBytes(entryName, data, entryLabel, nestedZipCheck, violations) {
+function auditPublicEntryBytes(entryName, data, entryLabel, nestedZipCheck, violations, zipDepth = 0, maxZipDepth = 4) {
   if (nestedZipCheck && /\.zip$/i.test(entryName)) {
+    if (zipDepth >= maxZipDepth) {
+      violations.push(`${entryLabel}: nested ZIP depth limit (${maxZipDepth}) exceeded`);
+      return;
+    }
     const nested = auditPublicArchiveBytes(data, {
       expectedExactFiles: null,
-      nestedZipCheck: false,
+      nestedZipCheck: true,
       label: entryLabel,
+      maxZipDepth,
+      _zipDepth: zipDepth + 1,
     });
     violations.push(...nested.violations);
     return;
@@ -139,6 +154,8 @@ export function auditPublicArchiveBytes(zipBuffer, {
   expectedExactFiles = null,
   nestedZipCheck = true,
   label = 'public.zip',
+  maxZipDepth = 4,
+  _zipDepth = 0,
 } = {}) {
   const entries = readAndValidateZipBuffer(zipBuffer);
   const fileEntries = entries.filter((e) => !e.isDirectory);
@@ -155,13 +172,13 @@ export function auditPublicArchiveBytes(zipBuffer, {
   }
 
   for (const entry of fileEntries) {
-    auditPublicEntryBytes(entry.name, entry.data, `${label}!${entry.name}`, nestedZipCheck, violations);
+    auditPublicEntryBytes(entry.name, entry.data, `${label}!${entry.name}`, nestedZipCheck, violations, _zipDepth, maxZipDepth);
   }
 
   return { ok: violations.length === 0, entryCount: fileEntries.length, violations };
 }
 
-export function auditPublicDirectoryBytes(dirPath, label = 'stage') {
+export function auditPublicDirectoryBytes(dirPath, label = 'stage', { maxZipDepth = 4 } = {}) {
   const absDir = path.resolve(dirPath);
   const violations = [];
   let entryCount = 0;
@@ -173,7 +190,7 @@ export function auditPublicDirectoryBytes(dirPath, label = 'stage') {
       } else if (entry.isFile()) {
         entryCount += 1;
         const rel = path.relative(absDir, full).replace(/\\/g, '/');
-        auditPublicEntryBytes(rel, fs.readFileSync(full), `${label}/${rel}`, false, violations);
+        auditPublicEntryBytes(rel, fs.readFileSync(full), `${label}/${rel}`, true, violations, 0, maxZipDepth);
       }
     }
   };
