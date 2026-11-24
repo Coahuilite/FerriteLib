@@ -3,7 +3,7 @@
 本地址为既有 API tiers 的稳定链接保留导航；**现行作者正文已移至
 [公开作者政策](../../openspec/specs/policies/public-authoring/spec.md)**，具体能力从[规格入口](../../specification.md)进入。
 签名及分级仍以[API tiers](../../api-tiers.md)和[原位签名清单](stable-api.txt)为准。
-原完整文本保在[归档](../../archive/specs-before-20261029/public-contract.md)，不作 current。
+原完整文本保在`git show e320e25:docs/archive/specs-before-20261029/public-contract.md`，不作 current。
 
 <a id="s1--declare-compose-and-replace-a-page"></a>
 ## S1

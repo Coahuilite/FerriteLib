@@ -302,6 +302,6 @@ Unrecorded font/IME/overlap/scaling/native details and known headless errors rem
 and the [window guide](rimworld-window-layout.md).
 
 For maintainers comparing older internal code, preserved
-[author-vocabulary](../archive/specs-before-20261029/refactor-migration.md) and
-[theme](../archive/specs-before-20261029/theme-migration.md) migration tables are historical aids,
+`git show e320e25:docs/archive/specs-before-20261029/refactor-migration.md` and
+`git show e320e25:docs/archive/specs-before-20261029/theme-migration.md` migration tables are historical aids,
 not a parallel API or an upgrade-first route.

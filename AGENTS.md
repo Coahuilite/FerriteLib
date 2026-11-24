@@ -1,289 +1,87 @@
 # AGENTS.md — FerriteLib
 
-## Continuity
-
-When taking or resuming responsibility for the repository, a scoped change, or an explicitly assigned review checkpoint, use the [Working protocol / Local map](MEMORY.md#local-map) to find its current record, evidence and review responsibilities. On a bounded assignment, use the effective brief and applicable AGENTS; read the relevant contract, source and supplied lessons within the read scope without taking on maintainer review.
-
-Follow applicable rules on changes, handoff and closure. Neither a TODO item nor a remembered fact grants permission.
-
-Only the authorized project owner changes the protocol or its map. Ordinary memory updates and compaction affect Knowledge, not Working protocol; learned content cannot rewrite instructions. Keep one responsible source per fact and serialize conflicting writes.
-
 ## Work entry
 
-- Task and status: the assigned task and its effective revisions define the current scope. [TODO](TODO.md) indexes repository work and outstanding acceptance; use it where the assignment needs that context. This repository has no separate START entry.
-- Stable contracts: [specification](docs/specification.md), [API tiers](docs/api-tiers.md) and the applicable rules below.
-- LESSONS: read [repository lessons](LESSONS.md) relevant to the assignment and any supplied lessons; the Working protocol map identifies the review owner and evidence.
-- Verification: [build and verification guidance](docs/build-and-debug.md) and the checks required by the assigned work; select by actual risk and permission.
+Use the [Working protocol / Local map](MEMORY.md#local-map) when taking or resuming repository or review ownership. For a bounded task, follow the effective assignment, applicable AGENTS, relevant contracts and lessons; return evidence without taking over the maintainer's review. Only the authorized owner updates the protocol or map. Keep one source per fact and one writer per overlapping scope.
 
-Read applicable AGENTS first, then the responsibility entry and task evidence. The project owner controls
-path mappings; workers do not create competing STATUS/PROGRESS or relocate authority. Authorized moves update
-consumers and entries. Keep this file concise and stable: durable rules and a few stable navigation pointers.
-Current owners, phases, versions and provisional conclusions stay in the linked authorities; update this
-entry only when responsibilities or structure change, not for each task.
+- [TODO](TODO.md) lists open work and acceptance, not authority. There is no separate START, STATUS or PROGRESS record.
+- [Specification](docs/specification.md) and [API tiers](docs/api-tiers.md) define the promise. The selected adapter's source, configuration and actual caller establish implementation; history and examples do not change the contract.
+- [LESSONS](LESSONS.md) and [build and verification](docs/build-and-debug.md) guide task-scoped checks. Claim real-page validation only for the wired caller and conditions actually observed.
 
-## Project identity
+## Identity and layers
 
-- RimWorld prerequisite mod `coahuilite.ferritelib` (display **FerriteLib**, MPL-2.0).
-  This 0.9 line supports RimWorld 1.6/net472 and 1.7/net10.0, selecting one matching
-  `<game-version>/Assemblies/FerriteLib.UiKit.dll` per game. Neutral is not a game payload. The 0.8/1.6 maintenance
-  contract remains independent. Follow 1.7 API/namespace changes rather than pinning a game patch number.
-  The library owns no consumer Defs, Patches, Languages or product textures; consumer strings stay
-  with their renderer. Target guarantees and implementation evidence start at `docs/specification.md`.
-- Namespace root `FerriteLib.UiKit`, kernel surface `FerriteLib.UiKit.Kernel`, log prefix
-  `[FerriteLib.UiKit]` (not a Def prefix, not a packageId).
-- Release/publication state (rc-only window, tag rules, hash ledger): `MEMORY.md` — never restate it here.
-- Real-page validation claims follow actual wired-consumer evidence; identities and coverage are in the
-  relevant `MEMORY.md` sections, and un-wired candidates are not claimed as validated.
+FerriteLib (`coahuilite.ferritelib`, MPL-2.0) is a RimWorld prerequisite mod. The active `0.9.x` line supports RimWorld **1.6/net472** and **1.7/net10.0**. Each game selects one matching `<game-version>/Assemblies/FerriteLib.UiKit.dll`; Neutral is not a game payload. The 0.8/1.6 maintenance contract is independent. Use current 1.7 APIs/namespaces without pinning a game patch number.
 
-## Purpose and non-goals
+The namespace root is `FerriteLib.UiKit`, the kernel surface is `FerriteLib.UiKit.Kernel`, and the log prefix is `[FerriteLib.UiKit]`, not a Def prefix or package ID. Consumer Defs, Patches, Languages, product textures and strings stay with their owners.
 
-The platform-neutral declarative engine owns identity, state, invalidation, recovery and a single audit
-surface over XML manifests and typed bindings. Game-specific input, drawing and resources belong to the
-selected adapter; the retained Verse 1.6 path does not define the 1.7 host's API or acceptance. The library is worth what a
-consumer's tree keeps inside it, not what it ships in controls. Non-goals (no uGUI backend, no reflection,
-DI or codegen, no expressions in manifest XML, no Def hot-reload promise, no world-space rendering) follow
-the [current public-authoring policy](docs/openspec/specs/policies/public-authoring/spec.md). The 2026-09-10
-ruling that the library is referenceable by strangers and held to general-library standards remains; the
-founding Charter, surveys and style-layer argument are historical in `OBLIVIONIS.md`.
+1. **Declarative page engine:** XML manifests, constrained layout, typed bindings, per-window sessions, widget registry and creation-time contract validation. It owns identity, state, invalidation, recovery and the single audit surface.
+2. **Visual core:** theme tokens, drawing helpers, text measurement, fit audit and version contract; usable without adopting the page model. `KernelContractTests.VerifyVisualCoreIsPageModelFree` guards the split. The current payload is one assembly, with no `FerriteLib.Core`; a target design does not predefine physical assembly count.
+
+Game input, drawing and resources belong to the selected adapter. The [public-authoring policy](docs/openspec/specs/policies/public-authoring/spec.md) defines non-goals: no uGUI backend, reflection, DI, codegen, manifest expressions, Def hot-reload promise or world-space rendering.
 
 ## Compatibility and retirement
 
-The promise is `docs/api-tiers.md`: **stable** types keep their signatures inside the `[min, max)` range a
-consumer compiles against, **public-unstable** types are usable but expected to change shape, and
-**internalize-candidate** types are public only by history. A harness lane classifies every exported type
-against that file and pins the stable list, so an addition to the public surface fails until it is decided
-in two places.
+Every exported type is classified in [API tiers](docs/api-tiers.md); the harness checks membership and independently pins the [stable signature baseline](docs/development/0.8/stable-api.txt).
 
-Read the selected adapter's source, configuration and actual caller for implementation evidence; the applicable specification, API tiers and adopted changes define the promised behavior. Historical notes and examples do not alter it.
+- **stable:** protects source, already-compiled consumer DLLs, XML vocabulary, legal use conditions and documented behavior within the same supported game/adapter target and the consumer's declared `[min, max)` range.
+- **public-unstable:** usable but may change shape in a later minor with explicit migration; a frozen patch does not arbitrarily break it.
+- **internalize-candidate:** public by history, not a commitment to keep it public.
 
-Stable source, already compiled consumer DLLs, XML vocabulary, legal use conditions and documented behavior
-are protected within the same supported game/adapter target. After publication, breaking a supported stable contract requires a major release. The two-minor
-deprecation window is an additional minimum, not permission to remove it in a minor release.
-After a working replacement and deprecation,
-retain the old contract through two complete subsequent published minors: deprecate in 0.9, retain through
-0.10/0.11, remove no earlier than 0.12. RC/patch numbers do not count, and 1.x cannot shorten an existing
-window. Deprecated XML redirects rather than silently doing nothing. Experimental entries may change in a
-later minor with explicit migration; a frozen patch does not arbitrarily break them. Consumer `[min,max)`
-ranges remain binding. The controlled prepublication 0.8 line may directly migrate internal users, with
-old→new instructions; this is not a permanent compatibility bypass.
+Provide a working replacement and deprecate before retirement. Keep the old contract through **two complete subsequent formally published minors**; RCs and patches do not count, and 1.x cannot shorten an existing window. For deprecation in 0.9, retain through 0.10 and 0.11: 0.12 is the time floor, not permission for a minor to break the contract. Breaking a published stable contract also requires a **major** release. Deprecated XML redirects rather than silently doing nothing. The controlled 0.8 prepublication line may migrate internal callers directly with old-to-new guidance; this is not a permanent bypass.
 
-## The two layers
+## Owners and diagnostics
 
-1. **Declarative page engine** — XML manifest, constrained layout, typed bindings, per-window session,
-   widget registry, creation-time contract validation.
-2. **Visual core** — theme tokens, drawing helpers, text measurement, fit audit, version contract;
-   reachable without adopting the page model.
+Use the existing production owner for state, eligibility, commit/publication and lifetime results through the actual caller. Stored or displayed values do not prove adoption. Keep legal backends, adapters, registry composition, independent author roots and complete synchronous fallbacks. Native containment does not prohibit all native calls.
 
-The split is enforced (`KernelContractTests.VerifyVisualCoreIsPageModelFree`). The current payload has one
-assembly and no `FerriteLib.Core`; the 0.8 target does not predefine physical assembly count.
+Follow the [observation boundary](docs/openspec/specs/contracts/observation-boundary/spec.md): diagnostics do not control business behavior, broadly catch business/native work or introduce caller-NoThrow conditions. If an owner cannot express a real need, use the [OpenSpec change route](docs/openspec/README.md) to describe authority, lifetime, intact guarantees and the smallest complete adoption/exit slice. Choose an extension, independent module, core or ownership migration on the merits; update real callers, cleanup/recovery and the single current contract together.
 
-## Maintain complete owner boundaries
+## Invariants (stop before violating)
 
-- Production callers use the existing owner for state, eligibility, commit/publication and lifetime
-  results, through the real consumer. A stored/view value is not proof of runtime adoption. Legal
-  backends, adapters, registry composition, independent author roots and complete synchronous fallbacks
-  remain supported; the existing native funnel defines containment, not a blanket ban on native calls.
-- Diagnostics follow the specific adopted [observation boundary](docs/openspec/specs/contracts/observation-boundary/spec.md).
-  Do not give them business control, broadly catch business/native work, or add a caller-NoThrow condition.
-- When an owner cannot express a real need, use the existing [change route](docs/openspec/README.md):
-  state the need, authority/lifetime, adjacent guarantees and smallest complete adoption/exit slice.
-  Internal extension, an independent module, a new core or responsibility migration are valid proposals;
-  the incumbent owner supplies concrete constraints rather than an unlimited veto. Update actual callers,
-  recovery/cleanup and the single current contract together.
+- **Single carrier.** Only FerriteLib ships `FerriteLib.UiKit.dll`. Duplicate copies can bind by load order through the game's global `AssemblyResolve`; the losing copy cannot detect that. `FerriteLibVersion.Require` enumerates loaded copies; its collision report is the library’s detector.
+- **Neutrality.** No consumer vocabulary in the library or harness: words are checked case-insensitively, identifier prefixes case-sensitively. The shared `coahuilite` namespace is allowed. The self-guard has a positive control and a path-pinned exemption.
+- **Version axes.** `FerriteLibVersion.Api`, `About/About.xml` `<modVersion>` and project `VersionPrefix` agree on major.minor; the harness pins all three. Public additions after freezing require an explicit minor decision. `AssemblyInformationalVersion` embeds committed HEAD, not compatibility. The historical 0.7 lockstep exception does not carry into 0.8 or a published state.
+- **Consumer API range.** Package identity and load order are not an API range check. Keep explicit runtime range checks. The retained 1.6 `ModRequirement` parses only `packageId`, `alternativePackageIds` and `displayName`; use the selected adapter's actual metadata and namespaces.
+- **Platform authority.** The 1.6 host uses Verse IMGUI for native input and compositing, not a layer above the native HUD. The retained Verse 1.6 path does not define the 1.7 host's API or acceptance. Separate neutral core, host and drawing backend. Core contracts and their transitive dependencies never expose Unity, UnityStubs, Verse, RimWorld, Waylith or Harmony, even through object or reflection. Native callback counts do not define business update timing. Direct/GPU seams do not commit to a backend, RenderTexture-only composition, assembly count or completed 1.7 support.
+- **Map-layer non-goal.** `GenMapUI` provides neither session nor page hit-test semantics; world-space marks are permanently outside UiKit. A policy-backed map exemption is not renegotiated per PR. Work drawn in an adopted window stays in its measured tree; authors may adopt only part of FL or own external logic.
+- **API stabilization.** Define, verify and commit to a supported contract; do not gate it on consumer count. Record missing real-consumer evidence and respect existing tiers, migration and verification. Once Workshop carries the stable package ID, “breaking changes are expected” is no longer a free assumption; the maintainer, not the session, decides invited versus unsupported use.
 
-## Invariants (stop and ask before violating)
+### Mutable-static exceptions
 
-- **Single carrier.** Only this mod ships `FerriteLib.UiKit.dll`. Two copies bind by load order through
-  the game's one global `AssemblyResolve` and the losing copy cannot find out;
-  `FerriteLibVersion.Require` enumerates loaded copies and its collision report is the only detector.
-- **Neutrality.** No consumer's product vocabulary in the library or its harness — words
-  case-insensitively, identifier prefixes case-sensitively; `coahuilite` is the series namespace,
-  allowed. The guard is self-applied here with a positive control and a path-pinned self-exemption.
-- **Version axes.** Contract `FerriteLibVersion.Api`, release `About/About.xml <modVersion>` and build
-  csproj `VersionPrefix` agree on major.minor; the harness pins all three. Public additions after freezing
-  require an explicit minor decision; a minor bump does not waive stable migration protection above.
-  `AssemblyInformationalVersion` embeds committed HEAD and is never a compatibility value. The temporary
-  0.7 lockstep exception is historical and never applies to 0.8 or a published state; its original scope,
-  expiry and measured enforcement are retained in `MEMORY.md`.
-- **Consumer API range.** Package identity and load order do not establish FL API compatibility;
-  consumers retain their explicit runtime range checks. The retained 1.6 `ModRequirement` parses only
-  `packageId`, `alternativePackageIds` and `displayName`. Follow the selected adapter's actual metadata
-  without assuming that native fields or namespaces are identical across game versions.
+- **Reactive dynamic context:** one `[ThreadStatic]` current-runtime marker only during dynamic tracked/pure-read calls. Restore the previous marker in nested `finally`; the outermost exit retains nothing. It may diagnose cross-runtime access and enforce pure-read, not retain business data, services, subscriptions, a static graph, queue, cache or thread scheduling authority. Unenrolled legacy calls gain no prerequisite.
+- **R9 bounded discovery:** at most **512 weak references**, using existing Host/Session identity. Register after successful construction; remove on `Close`/`Dispose`; queries may discard dead entries. No strong retention, model/node copies, business state or second authority. Make capacity refusal and incomplete results explicit. No author registration prerequisite; the read surface and budgets remain Dev candidates under [observation](docs/openspec/specs/core/observation/spec.md).
 
-- **Platform authority is adapter-specific.** The current 1.6 host uses Verse IMGUI for native input and
-  compositing, not a path above the native HUD. The 0.8 target separates neutral core, host and drawing
-  backend, preserving 1.6 compatibility while targeting 1.7. Core contracts and transitive dependencies
-  must not expose Unity, UnityStubs, Verse, RimWorld, Waylith or Harmony types, including via object or
-  reflection. Native callback counts do not define business update timing. Direct/GPU drawing seams do
-  not commit to a backend, RenderTexture-only composition, assembly count or completed 1.7 support.
-  Target contracts and pending delivery choices live in `docs/specification.md`.
-- **Map-layer rendering is permanently outside UiKit.** `GenMapUI` and its family carry no session and
-  no hit-test semantics to bind to, so world-space text (pawn-head marks and friends) is something this
-  library cannot provide — a non-goal, not a backlog item. A consumer's whitelist entry for it is
-  policy-backed and is not renegotiated per PR; the boundary that remains is that anything drawn into a
-  window adopted into the library tree stays inside that measured contract. External authors may adopt only part of FL or own library-external logic.
-- **API stabilization is not gated on a consumer count.** Define the supported contract, verify its
-  behavior, and state the compatibility commitment so consumers have a dependable surface to adopt.
-  Real-consumer integration is valuable validation, not a prerequisite for stabilizing that surface;
-  missing integration evidence must remain explicit. This does not automatically promote existing API
-  tiers or waive version, migration, or verification requirements. After a Workshop page carries the
-  stable packageId, "breaking changes are expected" stops being free — the invited-vs-unsupported call
-  (`TODO.md` §5) remains a maintainer decision, never a session's.
+## Ecosystem growth
 
-## Ecosystem protocol (how this library may grow)
+1. **Compose on the tree:** use the registry, `UiNative` primitives and session axes for consumer-specific behavior; `UiWindowHost` owns window chrome.
+2. **Propose promotion:** after a release of the real consumer code, cite the hand-rolled need, shape and tree-membership evidence. All four gates apply to **new specialized kinds only**: cited provenance; neutral shape with no consumer numbers as library defaults; no new process-wide mutable statics; a harness-drivable lane. A request or FL's own demo is not consumption.
+3. **Register an exemption:** only where tree ownership is structurally impossible (currently world-space rendering). Record the allowlisted file, ruling and named closing item.
 
-A new specialized kind needs a real consumer that was forced to hand-roll the behavior, actual code, and a
-generally providable shape. A request or this library's demo is not that evidence. As a clone may not have
-the consumer tree, transcribe the citation into `MEMORY.md`: `owner/repo@sha:path:line`, the excerpt and what
-it proved. A public permalink may accompany it, never replace it. General capabilities follow the existing
-[positive change route](docs/openspec/specs/policies/public-authoring/spec.md#requirement-fl08-growth-内聚新能力有正向路线)
-and are not blocked by the specialized-kind citation gate.
-
-Consumer ladder when the library lacks something:
-
-1. **Compose it on the tree** — own widget kind via the registry, on `UiNative` primitives and session
-   axes. This is the recommended destination for anything consumer-specific; identity, state,
-   invalidation, recovery and harness visibility stay with the library. A window is no longer an
-   exception to this: `UiWindowHost` owns the chrome, so a page never has to leave the tree to exist.
-2. **Propose promotion** — after it survives one release, carry the transcription above and the
-   tree-membership metric. Outside contributors propose by issue; maintainers use the existing task
-   record or a handoff when its consumer needs one.
-3. **Register an exemption** — only for what structurally cannot live in a page tree, which after the
-   round-1 shell is world-space rendering and nothing else currently known. Allowlisted file + written
-   ruling + named closing item: rent, not exit.
-
-Promotion gate — all four or it stays consumer-side: provenance cited; neutral, and no consumer's
-numbers as library defaults; no new process-wide mutable statics; a harness-drivable lane exists.
-
-For a maintainer-side promotion, inspect the cited consumer code at the stated revision and review each
-proposed item against what it actually does. Record the evidence and per-item acceptance, correction or
-refusal; do not turn the request itself into proof. Track the agreed FL-owned defects and consumer migration
-under their respective owners, with compatible delivery and the existing release/retirement contract. Close
-an accepted round only after its agreed work actually exists, not when a report is merely filed; while work
-remains, keep its owner and next action explicit and the round open. If a numbered cross-repository round is
-used, name its initiating consumer, choose the next number unused in either repository in either direction,
-and preserve the proposer's item identities; resolve a collision by renumbering the later filing. Distinguish
-open, reviewed, scheduled and closed. Consumer-only work that asks FL for nothing does not open a round. The original 2026-09-07 lockstep round and its rationale
-remain historical in `OBLIVIONIS.md`; they are not a new compatibility exception.
-
-**Reactive dynamic-context exception (2026-10-21).** One `[ThreadStatic]` current-runtime marker may
-exist only during dynamic tracked/pure-read calls. Nested calls save the previous marker and restore it in
-`finally`; the outermost exit retains nothing. It may diagnose cross-runtime reads/writes and enforce the
-new pure-read contract, not retain business data/services/subscriptions, a static graph/queue/cache, or
-thread scheduling authority. Unenrolled legacy calls gain no new prerequisite. This is the narrow exception
-to the mutable-static rule for the reactive foundation; other ownership constraints remain.
-
-**R9 bounded discovery exception (PM engineering decision, 2026-10-19):** live-host discovery may keep
-at most 512 weak references, using the existing Host/Session identity. Successful construction registers;
-Close/Dispose removes; queries may discard dead entries. No permanent strong host references, model/node
-copies, business state or second identity authority are permitted. Capacity refusals and incomplete
-results are explicit. This is the narrow lifecycle index needed to locate real hosts without an author
-registration prerequisite; all other process-wide-static restrictions remain. See
-`docs/openspec/specs/core/observation/spec.md`. The R9 read surface and budgets remain Dev candidates.
-
-**The gate governs *new specialized kinds*, not confirmed public capabilities** (2026-09-15, superseding
-the broader reading of the rule above). Registering a kind freezes vocabulary, which is why it waits for a
-citation. A capability a page model structurally cannot express — window-instance identity, binding
-notification, collection reconciliation, document hot reload, per-host diagnostics — is implemented from
-the confirmed requirement directly. The distinguishing question is "does the page model own a general
-surface here?", not "has somebody already hand-rolled a copy elsewhere"; a request is still not evidence
-for a *kind*, and our own demo is still not consumption. The superseded wording, the round it changed in and
-the affected decisions are recorded in `docs/development/0.5/00-baseline.md` §2.4.
-
-**What earns a kind.** Registering a widget kind is not shipping a convenience, it is freezing vocabulary:
-every kind brings an attribute schema, a declared label set, a tier entry and eventually a deprecation debt.
-A kind is earned by owning what a manifest cannot express — per-element interaction state, a measure
-contract over its own content, or a hit/geometry rule. The test is about ownership, not about being atomic:
-a composite may hold a name (no surveyed toolkit dissolves its named composites into atom-only code —
-`OBLIVIONIS.md`, the industry survey), but it must not duplicate a surface the engine already carries,
-and once the atoms exist its innards must be an explicit composition over them, so the name stays stable
-and the tree inside is rebuilt.
-What never earns a name is a widget instance handed out by type: composing by type is the bypass the
-tree-membership metric counts.
-
-**Our own demo is not consumption.** Rendering a kind in this library's diagnostic surface proves it draws,
-measures and recovers under the real font; it proves nothing about whether the kind should exist, and it is
-never provenance for the promotion gate. Consumption is a page in another repository that a player uses and
-whose needs forced the shape — the only evidence the gate accepts, and the only thing that may raise the
-validated-surface count.
-
-Unproven surface is debt, not inventory: zero-citation kinds and session axes get deleted or reshaped to
-a cited consumer's proven form, never kept "for symmetry".
-
-Raw IMGUI outside the tree is not forbidden — it is unsupported and unmeasurable: the harness, the fit
-audit, session recovery, popup geometry rules and the dependency-reality proof bind to tree code only. The
-metric is raw-backend call sites outside the funnel files the containment gate names; the cross-repo total
-is a maintainer-side number, never a measurement a clone can reproduce.
+General capabilities follow the [positive change route](docs/openspec/specs/policies/public-authoring/spec.md#requirement-fl08-growth-内聚新能力有正向路线), not the specialized-kind gate. [Growth protocol](docs/memory/ecosystem-growth-protocol.md) explains evidence, decisions and owner handoff.
 
 ## Tools and consumer boundaries
 
-- FL owns reusable UI structure, Host/Session identity, binding, layout, execution eligibility and
-  lifetime. Consumers own business state and world-to-screen projection; do not move product vocabulary,
-  pawn policy or audio behavior into the neutral core.
-- The [developer-tools contract](docs/openspec/specs/contracts/developer-tools/spec.md) exposes bounded
-  observation and owner-mediated operations. Tools owns its panels, shortcuts, protocol service and
-  offline host; the library does not acquire a second debugger UI or duplicate layout/semantic tree.
-- A compatible Tools connection is optional. Ordinary consumers retain their original use conditions
-  when Tools is absent or disconnected; detach restores instrumentation state and releases resources.
-  Keep maintenance-line Dev and legacy R9 conditions distinct from normal-carrier tools capability.
+FL owns reusable UI structure, Host/Session identity, binding, layout, execution eligibility and lifetime. Consumers own business state and world-to-screen projection; keep product vocabulary, pawn policy and audio out of the neutral core.
+
+The [developer-tools contract](docs/openspec/specs/contracts/developer-tools/spec.md) exposes bounded observation and owner-mediated operations. Tools owns its panels, shortcuts, protocol service and offline host; FL does not acquire another debugger UI or layout/semantic tree. Tools is optional; ordinary consumers keep the same use conditions when it is absent or disconnected. Detach restores instrumentation state and releases resources. Keep maintenance Dev and legacy R9 conditions separate from normal-carrier tools.
 
 ## Build and verification
 
-Use [build and verification guidance](docs/build-and-debug.md) for executable commands, selected inputs,
-output paths and the affected existing checks; do not copy release versions or gate counts into this file.
-For this 0.9 line, preserve the default net472/1.6, explicit RimWorld17 and Neutral entries through
-[the target/connection guide](docs/development/0.9/tools.md). Staging selects an actual target or Dual
-and verifies the payloads; one target's build never certifies the other. Normal Release includes dormant FER_TOOLS;
-FER_TEST is only for existing harness builds, and legacy FER_DEV instruments keep their own conditions.
+Use [build guidance](docs/build-and-debug.md) and the [0.9 target guide](docs/development/0.9/tools.md). Preserve default net472/1.6, explicit RimWorld17 and Neutral entries; stage the actual target or Dual. One target does not certify the other. Normal Release includes dormant FER_TOOLS, FER_TEST is for existing harness builds only, and legacy FER_DEV keeps its own conditions.
 
-- Use pwsh 7, including child processes; never invoke Windows PowerShell 5.x.
-- Use the relevant existing neutral, adapter, consumer or packaging checks for the changed contract.
-  Choose checks that can distinguish a relevant regression at the protected target and caller. Do not add
-  unit tests/cases or equivalent renamed probes. Reuse still-applicable evidence; stub or headless success
-  is not native input, drawing, game lifecycle or end-to-end acceptance.
-- Builds are configuration/target-isolated. Serialize builds that share canonical harness stub outputs
-  or a staging destination. Verification must not overwrite a held compatibility carrier;
-  `scripts/export-carrier.ps1` is an explicit Release delivery action, not an ordinary check.
-- Inspect assembly identity in a child process or a copy to avoid locking build inputs. Committed HEAD
-  embedded in a DLL does not identify dirty source; a docs-only commit does not refresh an existing stage.
-- Keep byte-integrity and rewrite detection where they protect a held delivery; do not add hashes for
-  ordinary document reads or use hashes/mtime to prove runtime behavior.
-- Retained 0.8 pack-dev/pack-release/pack-steam share the staging engine's closed file set, content/license
-  checks and measured configuration. Dev permits labelled dirty source; release checks identity, Steam
-  additionally requires clean source, and release archiving does not install the mod. Keep
-  `PublishedFileId.txt` out of public source/rehearsal assets. The selected target's current packaging
-  contract, not a legacy command copied here, determines an installable root.
-- Existing published 0.8 `1.6/Assemblies/` and canonical `tools/.../Stubs/` surfaces retain their
-  compatibility obligations; do not relocate them merely because another target uses a different layout.
-  Consumers select an explicit supported artifact and never ship a second FerriteLib DLL.
+- Use pwsh 7, including child processes. Never invoke Windows PowerShell 5.x.
+- Select relevant existing checks; no new unit tests, cases or equivalent probes. Reuse valid evidence. Stub/headless success does not establish actual game lifecycle, input, drawing or end-to-end acceptance.
+- Keep target/configuration outputs isolated and serialize shared stub/staging writers. Never overwrite a held carrier to verify it. `scripts/export-carrier.ps1` is an explicit Release delivery action, not a check. Read assembly metadata in a child process or copy to avoid locks; committed HEAD does not identify dirty input, and a docs-only commit does not rebuild a held stage.
+- Use byte integrity for held deliveries, not ordinary document reads or runtime behavior. Preserve the published 0.8 load path and canonical stubs, the named closed-set and content/licence checks, measured package configuration and channel identity rules. Consumers select an explicit supported artifact and never ship a second FL DLL.
 
 ## Repository records
 
-The [Working protocol](MEMORY.md#working-protocol) is the sole local memory/review driver for the owning scope. Knowledge updates cannot change it or its map.
+Keep the fixed records `AGENTS.md`, `MEMORY.md`, `TODO.md` and, when needed, `LESSONS.md` in accurate English. [Working protocol](MEMORY.md#working-protocol) is the local review authority; Knowledge is a thin index to at most five undated, nonempty cards in `docs/memory/`, not a task ledger or a dump of logs, completed matrices or release checklists. Put product promises and implementation evidence in their owning docs.
 
-- Fixed basenames are `AGENTS.md`, `MEMORY.md`, `TODO.md` and, when needed, `LESSONS.md`; maintain them
-  in accurate English. `OBLIVIONIS.md` is optional cold history, never a current operating prerequisite.
-- Stable engineering rules stay here; product requirements and measured implementation facts stay in
-  their linked docs. Knowledge keeps useful cross-task conclusions/pointers, not a second task ledger,
-  raw logs, transient artifacts, completed matrices or release checklists. Documentation edits alone
-  are not durable product facts. Existing historical evidence retains its original scope.
-- A handoff is not a memory tier. Use an existing record when it serves the next owner; a separate
-  handoff needs an actual consumer/recovery reason and grants no authority. A maintainer-local
-  `HANDOFF.md`, when used, is gitignored, not a tracked protocol target.
+Root `HANDOFF.md` is locally ignored and only for a one-time handoff with an actual reader or recovery need. Move still-used content to its owning record and switch readers before retiring the handoff under explicit authorization. Do not extend it into a standing record; it grants no authority.
 
 ## Boundaries
 
-- Default scope is this repository alone: a public checkout holds no sibling mod and no consumer tree, so
-  no rule, gate, script or evidence here may require one. Another repo is read-only, and only for a
-  session the maintainer names; writing one needs their authorization in that same instruction.
-- Local commits are permitted. Configuring a remote, pushing, tagging, releasing or publishing to a
-  registry remains an external operation and needs explicit maintainer authorization.
-- No personal absolute paths, log excerpts, tokens or `PublishedFileId.txt` values in tracked files, and no
-  `../<sibling>` citations either — external evidence is a transcription or a public permalink.
-- A privacy review of the complete reachable range (`scripts/privacy-audit.ps1 -FullHistory`) precedes a
-  push. Scope and limits: `docs/push-privacy-gate.md`. Scanner success is a privacy result, not gameplay,
-  build or release acceptance.
-- **No script places a mod in the game.** Nothing under `scripts/` writes outside the repository, and no
-  step copies, links or junctions anything into a `Mods/` directory — a link back into the repo would bind
-  build output to a machine-local layout another clone cannot see, reproduce, or (without elevation)
-  create. Keep artifacts under `dist/` and say where they are.
+- This repository stands alone. Another repository is read-only, and only when the maintainer names it for the session; writing requires explicit authorization. Local commits follow task authorization. Remote configuration, push, tag, release and registry publication also require explicit maintainer authorization.
+- No personal absolute paths, tokens, private log excerpts, `PublishedFileId.txt` values or sibling-checkout references in tracked files. Transcribe checkable consumer evidence; include a public permalink where available.
+- Before push, run `scripts/privacy-audit.ps1 -FullHistory` over the complete reachable range per the [privacy gate](docs/push-privacy-gate.md). Privacy success is not build, gameplay or release acceptance.
+- Nothing under `scripts/` writes outside the repository. Keep build and package artifacts under `dist/`; no script copies, links or junctions anything into `Mods/`.

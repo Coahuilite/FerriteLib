@@ -95,5 +95,5 @@ Structure／Layout／Semantics／Appearance 是四项平行职责，不是新建
 - **接包与支持：** [0.9连接／目标指南](development/0.9/tools.md) → [构建／诊断](build-and-debug.md)。
   [0.8消费指南](consumers/consume-from-0.8.0-dev.md)与[0.8发布说明](release-notes/v0.8.0-rc2.md)保维护线身份，不是0.9安装或发布入口。
 
-被替代正文保内容位于[归档](archive/specs-before-20261029/INDEX.md)，不是另一套 current。
+被替代正文保内容位于`git show e320e25:docs/archive/specs-before-20261029/INDEX.md`，不是另一套 current。
 仍有阅读价值的 counter 导读、真实接入证据和旧版本记录保原身份；旧人验不签当前新行为。

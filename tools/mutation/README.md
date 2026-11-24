@@ -44,7 +44,7 @@ files in the consumer repository (it mutates one source file and restores it), s
 step to run or authorize - the same one-writer rule the rest of this workspace runs on.
 
 **The trap, recorded because it already cost a round.** The consumer half selects its carrier explicitly
-(`-p:FerriteLibArtifactPath=..\ferritelib\dist\build\Dev\FerriteLib.UiKit.dll`). The Fl half must NOT do
+(`-p:FerriteLibArtifactPath=<selected-FL-Dev-DLL>`). The Fl half must NOT do
 the same: it relies on the harness's `ProjectReference`, which puts the library in `dist/build/Dev` for a
 Dev run. Adding a carrier path there points at the repository-root Release carrier instead, the Dev half of
 the instrument does not exist, and the lane reddens for a reason that has nothing to do with the mutation.
@@ -54,7 +54,7 @@ the instrument does not exist, and the lane reddens for a reason that has nothin
 The engine distinguishes two files that used to be one name:
 
 - the **driver carrier** is what the command LINKS. The consumer half's command selects it explicitly
-  (`-p:FerriteLibArtifactPath=..\ferritelib\dist\build\Dev\FerriteLib.UiKit.dll`), because a Dev run is
+  (`-p:FerriteLibArtifactPath=<selected-FL-Dev-DLL>`), because a Dev run is
   where the development instrument exists. The Fl half must NOT pass that flag: its harness reaches the
   library through `ProjectReference`, which puts the Dev build in `dist/build/Dev`. Pointing it at the root
   payload would hand it a Release carrier, the Dev half of the instrument would not exist, and the lane

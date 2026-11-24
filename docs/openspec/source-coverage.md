@@ -1,7 +1,7 @@
 # 来源覆盖与唯一正文对账
 
 本表追踪有效条款／稳定 ID／值和条件，不另立规范。源基线为
-cf1cf6456096171fb47c012369bcd0c2f29e968f；被替代正文在[完整归档](../archive/specs-before-20261029/INDEX.md)。
+cf1cf6456096171fb47c012369bcd0c2f29e968f；被替代正文在`git show e320e25:docs/archive/specs-before-20261029/INDEX.md`。
 表中旧文件名均指该归档内原同名文件。后续已确认的细则优先于旧文中的准备／pending措辞；
 实现错误不削弱要求。原基线核心行为是整理与补录，不产生新行为 delta；基础能力 change 仍未实施，区域保留与事件分层的独立采用／实现边界见下节。
 
@@ -175,7 +175,7 @@ RPT-DEMO-NIVARIAN-A001 r3／当前CAPABILITIES及v3/v4/v5/v6原状态说明：Bu
 ## 归档、替代和不进入 current 的内容
 
 - 20份直接被替代规范／工程规范全文保留；各页加历史状态说明并重定位 Markdown 目标使归档仍可阅读，未删原段落。
-  [归档索引](../archive/specs-before-20261029/INDEX.md)列原路径、当前去向与历史身份。
+  `git show e320e25:docs/archive/specs-before-20261029/INDEX.md`列原路径、当前去向与历史身份。
 - README A7旧 Draw/Live/Font变迁表、acceptance S0–S4实施准备／当时pending、迁移矩阵的逐次证据、
   refactor/theme old→new拼写属于历史／作者内部迁移参照，不把旧内部用户前提交给首次公开作者。
 - 真实接入证据和 counter 教程原位保留，更新当前链接；原0.7及更早记录不改语义，

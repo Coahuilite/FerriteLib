@@ -2,7 +2,7 @@
 
 - **Review owner:** ProjectManager, carrier and local Dev acceptance scope.
 - **Reviewed at:** 2026-11-22T19:51:02+08:00 (Asia/Hong_Kong).
-- **Reviewed through:** The two-target Release inputs produced at `f2de90b`, the two-step export verified at `eef4bab`, the `c259f71` and `84fd081` Dev receipts, and the original/deferred cold starts with identical consumer bytes on 1.6.4871 rev591 and 1.7.5014 rev1195; also the later decision to keep normal consumer discovery. The [earlier wiring checkpoint](TODO.md#fl09-dual-target-carrier-wiring) retains its evidence. This review does not cover the remote 1.6 gate, 1.7 GUI or audio, or future Embedded behavior.
+- **Reviewed through:** The two-target Release inputs produced at `f2de90b`, the two-step export verified at `eef4bab`, the `c259f71` and `84fd081` Dev receipts, and the original/deferred cold starts with identical consumer bytes on 1.6.4871 rev591 and 1.7.5014 rev1195; also the later decision to keep normal consumer discovery. The earlier wiring checkpoint and its evidence are preserved in `git show e320e25:TODO.md` under “FL09 dual-target carrier wiring”. This review does not cover the remote 1.6 gate, 1.7 GUI or audio, or future Embedded behavior.
 
 ## Observe input on input events and presentation on Repaint
 
