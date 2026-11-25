@@ -43,6 +43,20 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
     private UiControlKey? focusedEdit;
     public VerseUiImages Images { get; } = new VerseUiImages();
 
+    /// <summary>
+    /// Reads the current processed native event phase (not the raw phase or last captured frame).
+    /// Read in the native GUI callback, including before frame capture; no event yields None.
+    /// Does not capture or consume input, change native control identity, or imply input eligibility.
+    /// </summary>
+    public static UiFramePhase CurrentPhase
+    {
+        get
+        {
+            Event? e = Event.current;
+            return e == null ? UiFramePhase.None : Phase(e.type);
+        }
+    }
+
     public UiFrame CaptureFrame(bool inputAllowed = true)
     {
         int held = captureOwner.HasValue && HasCapture(captureOwner.Value) ? Control(captureOwner.Value) : 0;

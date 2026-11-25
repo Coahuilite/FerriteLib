@@ -225,6 +225,7 @@ internal static class FerriteLibApiTierTests
         if (type == "UiDiagnosticSubscription" && new[] { "GeometryEnabled", "GeometryOverlay", "DumpGeometry", "TryGetGeometrySnapshot" }.Contains(name)) return true;
         if (type == "UiDocumentService" && new[] { "AddProjectedLayout", "GetSnapshot", "Snapshots", "StatusRevision" }.Contains(name)) return true;
         if (type == "UiControls" && (name == "Trace" || name == "EditSemantic")) return true;
+        if (type == "VerseUiExecution" && name == "CurrentPhase") return true;
         if (type == "UiSession" && member is not ConstructorInfo && !new[] { "CreateContext", "SetFrame", "Controls", "IsActive", "Identity", "Dispose" }.Contains(name)) return true;
         return false;
     }

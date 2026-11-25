@@ -20,6 +20,13 @@
 ### Requirement: FL16-FRAME 每个真实回调只捕获一次
 标准 UiWindowHost SHALL 从真实 WindowStack.GetsInput 等原生归属取得资格；embedded owner 自供实际 rect／资格。frame SHALL 分开 phase、raw phase、pointer/wheel/key/composition 与 InputAllowed，即使不合格也保留结束 owned capture 所需事实。实际 Event.Use 结果对后续控件可见，不重造未消费事件或转发第二次。原生 enum 采用明确映射，不依赖别名 ToString 或数值恰同。
 
+1.6 与共享原生适配器的 1.7 目标提供 public-unstable `VerseUiExecution.CurrentPhase`。
+在原生 GUI 回调内（包括 shell 的 BeforeDraw、正式 CaptureFrame 之前），它 SHALL 只读映射
+调用当刻的原生 event type，与 CaptureFrame 采用同一 phase 映射。已使用事件为 Used，
+无事件或未映射类型为 None；不以 rawType 或上一 Session frame 代替当前 type。
+此读取不捕获／消费事件、不改变 frame、control ID 映射、focus、capture 或原有回调顺序，
+也不代表 InputAllowed。原 CaptureFrame 与 SetFrame 的 owner 和时机保持不变。
+
 #### Scenario: 同一回调操作多个无 Host 控件
 - **WHEN** retained Session 已 SetFrame 一次
 - **THEN** 它们共享同一事件及演进的 consumed 状态

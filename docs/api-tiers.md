@@ -286,6 +286,8 @@ None. The former registrar, layout engine and default implementation classes are
 
 ## Advanced members on otherwise stable types
 
+- `VerseUiExecution.CurrentPhase` is an additive 0.9 public-unstable native GUI callback read for both game targets. It returns the current processed phase, including Used or None, without capturing a frame or qualifying input; see [FL16-FRAME](openspec/specs/adapters/rimworld16/spec.md#requirement-fl16-frame-每个真实回调只捕获一次). Select a development carrier containing this member; the API 0.9.0 range alone does not identify it.
+
 - `UiDocumentService.StatusRevision`, `UiDocumentService.AddProjectedLayout`, `.GetSnapshot` and `.Snapshots` are optional public-unstable author projection/source extensions; original document calls retain their contract.
 
 - `UiHost.ConnectTools`, `.ConnectLiveTools` and `.AdvanceHeadless`, `.SetLayoutInput`, `.CompleteEdit` and `.EndElementLifetime` are 0.9 public-unstable tool seams. Their dependencies are not promoted into stable author paths.
