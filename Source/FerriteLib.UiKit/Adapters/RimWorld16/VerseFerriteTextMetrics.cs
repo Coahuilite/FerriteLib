@@ -4,6 +4,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 using Verse;
+#if FER_RW17
+using UnityStubs.Gui;
+#endif
 
 namespace FerriteLib.UiKit.Kernel;
 
@@ -67,13 +70,69 @@ public sealed class VerseFerriteTextMetrics : ITextMetrics, IUiTextMetricsEnviro
         }
     }
     internal UiMeasureInputs? NumericEnvironment(UiTextFont font, EnvironmentCapture? capture = null)
-        => HasUnityFontEnvironment ? WithFontSize(font, true, () => CaptureUnityEnvironment(font.Alias, capture)) : null;
+        => HasUnityFontEnvironment ? WithFontSize(font, true, () => CaptureUnityEnvironment(font.Alias, capture))
+#if FER_RW17
+            : CaptureStubFallbackEnvironment(font, capture);
+#else
+            : null;
+#endif
 
     internal UiMeasureInputs? CaptureEnvironment(UiFont font, EnvironmentCapture capture)
-        => HasUnityFontEnvironment ? CaptureUnityEnvironment(font, capture) : null;
+        => CapturePresetEnvironment(font, capture);
 
     UiMeasureInputs? IUiTextMetricsEnvironment.CaptureEnvironment(UiFont font)
-        => HasUnityFontEnvironment ? CaptureUnityEnvironment(font) : null;
+        => CapturePresetEnvironment(font, null);
+
+    private static UiMeasureInputs? CapturePresetEnvironment(UiFont font, EnvironmentCapture? capture)
+        => HasUnityFontEnvironment ? CaptureUnityEnvironment(font, capture)
+#if FER_RW17
+            : CaptureStubFallbackEnvironment(new UiTextFont(font), capture);
+#else
+            : null;
+#endif
+
+#if FER_RW17
+    // GUIStyle's no-backend FallbackMeasure is a closed function of the selected font index,
+    // effective size, text/wrap and padding/image position. An actual backend also depends on
+    // the private host's font generation and text-layout scale; no public complete stamp exists.
+    private static UiMeasureInputs? CaptureStubFallbackEnvironment(UiTextFont font, EnvironmentCapture? capture)
+    {
+        if (!Has17FontProvider || GuiBackend.Current != null) return null;
+        GameFont previous = Text.Font;
+        try
+        {
+            Text.Font = UiKitFonts.ToGameFont(font.Alias);
+            // Use the existing ruler's public style entry; the native getter applies the
+            // current alignment and wrapping, as in the retained Unity environment capture.
+            GUIStyle style = CurrentLabelStyle();
+            if (style == null || style.padding == null) return null;
+            List<string> identity = capture?.Identity ?? new List<string>();
+            identity.Clear();
+            identity.Add("Verse1.7/UnityStubs/fallback");
+            identity.Add(LanguageDatabase.activeLanguage?.folderName ?? "");
+            identity.Add(style.font == null ? "" : style.font.GetInstanceID().ToString(CultureInfo.InvariantCulture));
+            identity.Add(style.FontIndex.ToString(CultureInfo.InvariantCulture));
+            float[] values = capture?.Numbers ?? new float[22];
+            Array.Clear(values, 0, values.Length);
+            values[0] = (float)Text.Font;
+            values[1] = font.Size ?? style.fontSize;
+            values[2] = (float)style.fontStyle;
+            values[3] = style.richText ? 1f : 0f;
+            values[4] = style.fixedWidth; values[5] = style.fixedHeight;
+            values[6] = style.stretchWidth ? 1f : 0f; values[7] = style.stretchHeight ? 1f : 0f;
+            values[8] = (float)style.imagePosition; values[9] = (float)style.clipping;
+            values[10] = style.contentOffset.x; values[11] = style.contentOffset.y;
+            values[12] = style.padding.left; values[13] = style.padding.right;
+            values[14] = style.padding.top; values[15] = style.padding.bottom;
+            values[16] = style.padding.horizontal; values[17] = style.padding.vertical;
+            foreach (float value in values)
+                if (float.IsNaN(value) || float.IsInfinity(value)) return null;
+            if (GuiBackend.Current != null) return null;
+            return capture?.Snapshot() ?? new UiMeasureInputs(identity.ToArray(), values);
+        }
+        finally { Text.Font = previous; }
+    }
+#endif
 
     // Keep unavailable Unity members out of the 1.7 caller's JIT body, including under inlining.
     [MethodImpl(MethodImplOptions.NoInlining)]

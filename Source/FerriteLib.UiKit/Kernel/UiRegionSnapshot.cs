@@ -100,9 +100,7 @@ public sealed class UiRegionValues
     public void Choices<T>(string key, IReadOnlyList<UiChoice<T>> choices)
     {
         Require(); if (choices == null) throw new ArgumentNullException(nameof(choices));
-        var copy = new UiChoice<T>[choices.Count];
-        for (int i = 0; i < copy.Length; i++) copy[i] = choices[i];
-        Put<T>(this.choices, key, Array.AsReadOnly(copy));
+        Put<T>(this.choices, key, UiImmutableChoices<T>.From(choices));
     }
     public void Item(string source, string item, UiRegionSnapshot fields)
     {

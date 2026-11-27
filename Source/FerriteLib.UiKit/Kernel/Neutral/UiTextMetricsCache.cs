@@ -53,13 +53,78 @@ internal readonly struct UiMetricReceipt
 // Host-owned cache; effective font and purpose are keys.
 internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironment, IUiTextFontMetrics
 {
+    private readonly struct Question : IEquatable<Question>
+    {
+        internal readonly string Text;
+        internal readonly float? Width;
+        internal Question(string text, float? width) { Text = text; Width = width; }
+        public bool Equals(Question other) => string.Equals(Text, other.Text, StringComparison.Ordinal) && Nullable.Equals(Width, other.Width);
+        public override bool Equals(object? obj) => obj is Question question && Equals(question);
+        public override int GetHashCode() => (StringComparer.Ordinal.GetHashCode(Text) * 397) ^ Width.GetHashCode();
+    }
+
+    // Two generations, bounded together. New questions enter probation; a second read protects
+    // the question from a stream of one-off measurements. Only one cold entry is evicted per insert.
+    // Protected hits do not mutate recency, so an already hot shared bucket needs no candidate copy.
     private sealed class FontCache
     {
+        private const int Capacity = 512, ProtectedCapacity = Capacity / 2;
         internal UiMeasureInputs? Environment;
-        internal readonly Dictionary<string, float> Widths = new(StringComparer.Ordinal);
-        internal readonly Dictionary<string, Dictionary<float, float>> Heights = new(StringComparer.Ordinal);
-        internal int Entries;
+        private readonly Dictionary<Question, (float Value, LinkedListNode<Question> Position)> values = new();
+        private readonly LinkedList<Question> probation = new(), hot = new();
+
+        internal bool TryGet(Question question, out float value, out bool promote)
+        {
+            if (values.TryGetValue(question, out var entry))
+            {
+                value = entry.Value;
+                promote = ReferenceEquals(entry.Position.List, probation);
+                return true;
+            }
+            value = default; promote = false; return false;
+        }
+
+        internal void Promote(Question question)
+        {
+            LinkedListNode<Question> position = values[question].Position;
+            if (!ReferenceEquals(position.List, probation)) return;
+            probation.Remove(position);
+            if (hot.Count == ProtectedCapacity)
+            {
+                LinkedListNode<Question> oldest = hot.First!;
+                hot.RemoveFirst();
+                probation.AddLast(oldest);
+            }
+            hot.AddLast(position);
+        }
+
+        internal void Add(Question question, float value)
+        {
+            if (values.TryGetValue(question, out var prior))
+            {
+                values[question] = (value, prior.Position);
+                return;
+            }
+            if (values.Count == Capacity)
+            {
+                Question oldest = probation.First!.Value;
+                probation.RemoveFirst();
+                values.Remove(oldest);
+            }
+            values.Add(question, (value, probation.AddLast(question)));
+        }
+
+        internal FontCache Copy()
+        {
+            var copy = new FontCache { Environment = Environment };
+            foreach (Question question in probation)
+                copy.values.Add(question, (values[question].Value, copy.probation.AddLast(question)));
+            foreach (Question question in hot)
+                copy.values.Add(question, (values[question].Value, copy.hot.AddLast(question)));
+            return copy;
+        }
     }
+
     internal ITextMetrics Source { get; }
     internal Action<UiTextFont, UiTextPurpose, UiMeasureInputs?>? RegionEnvironmentRead;
     internal Action<UiMetricReceipt>? RegionUnknownMeasurement;
@@ -85,20 +150,14 @@ internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironme
     private FontCache Writable((UiTextFont, UiTextPurpose) key, FontCache cache)
     {
         if (owned.Add(key))
-        {
-            var next = new FontCache { Environment = cache.Environment, Entries = cache.Entries };
-            foreach (var width in cache.Widths) next.Widths.Add(width.Key, width.Value);
-            foreach (var height in cache.Heights) next.Heights.Add(height.Key, new Dictionary<float,float>(height.Value));
-            fonts[key] = cache = next;
-        }
-        if (cache.Entries >= 512) { cache.Widths.Clear(); cache.Heights.Clear(); cache.Entries = 0; }
+            fonts[key] = cache = cache.Copy();
         return cache;
     }
     private FontCache? Current(UiTextFont font, UiTextPurpose purpose)
     {
         var key = (font, purpose);
         UiMeasureInputs? environment = CaptureEnvironment(font, purpose);
-        if (environment == null) { fonts.Remove(key); return null; }
+        if (environment == null) { fonts.Remove(key); owned.Remove(key); return null; }
         if (!fonts.TryGetValue(key, out FontCache? cache) || !environment.Equals(cache.Environment))
         { fonts[key] = cache = new FontCache { Environment = environment }; owned.Add(key); }
         return cache;
@@ -106,25 +165,23 @@ internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironme
     public float MeasureWidth(string text, UiFont font) => MeasureWidth(text, new UiTextFont(font), UiTextPurpose.Label);
     public float MeasureText(string text, UiFont font, float width) => MeasureText(text, new UiTextFont(font), width, UiTextPurpose.Label);
     public float MeasureWidth(string text, UiTextFont font, UiTextPurpose purpose)
-    {
-        FontCache? cache = Current(font,purpose);
-        if (cache != null && cache.Widths.TryGetValue(text,out float prior)) return prior;
-        float result = font.Size.HasValue ? ((IUiTextFontMetrics)Source).MeasureWidth(text,font,purpose) : Source.MeasureWidth(text,font.Alias);
-        if (cache != null) { cache = Writable((font,purpose),cache); cache.Widths[text]=result;cache.Entries++; }
-        else RegionUnknownMeasurement?.Invoke(new UiMetricReceipt(font, purpose, text, null, result));
-        return result;
-    }
+        => Measure(text, font, null, purpose);
     public float MeasureText(string text, UiTextFont font, float width, UiTextPurpose purpose)
+        => Measure(text, font, width, purpose);
+
+    private float Measure(string text, UiTextFont font, float? width, UiTextPurpose purpose)
     {
-        FontCache? cache=Current(font,purpose);
-        if(cache!=null && cache.Heights.TryGetValue(text,out Dictionary<float,float>? widths) && widths.TryGetValue(width,out float prior))return prior;
-        float result=font.Size.HasValue ? ((IUiTextFontMetrics)Source).MeasureText(text,font,width,purpose) : Source.MeasureText(text,font.Alias,width);
-        if(cache!=null)
+        FontCache? cache = Current(font, purpose);
+        var question = new Question(text, width);
+        if (cache != null && cache.TryGet(question, out float prior, out bool promote))
         {
-            cache=Writable((font,purpose),cache);
-            if(!cache.Heights.TryGetValue(text,out Dictionary<float,float>? values))cache.Heights.Add(text,values=new Dictionary<float,float>());
-            values[width]=result;cache.Entries++;
+            if (promote) Writable((font, purpose), cache).Promote(question);
+            return prior;
         }
+        float result = width.HasValue
+            ? font.Size.HasValue ? ((IUiTextFontMetrics)Source).MeasureText(text, font, width.Value, purpose) : Source.MeasureText(text, font.Alias, width.Value)
+            : font.Size.HasValue ? ((IUiTextFontMetrics)Source).MeasureWidth(text, font, purpose) : Source.MeasureWidth(text, font.Alias);
+        if (cache != null) Writable((font, purpose), cache).Add(question, result);
         else RegionUnknownMeasurement?.Invoke(new UiMetricReceipt(font, purpose, text, width, result));
         return result;
     }

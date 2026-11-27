@@ -338,10 +338,10 @@ internal sealed partial class UiLayoutEngine
     {
         if (!ReferenceEquals(input.Metrics, ctx.Metrics) || !ReferenceEquals(input.Translation, ctx.Translation)
             || input.TranslationRevision != ctx.Translation.TranslationRevision) return false;
-        UiMeasureInputs? environment = UiTextFonts.Resolve(ctx.Metrics, ctx.Session.CurrentExecution, input.Font).CaptureEnvironment();
+        UiMeasureInputs? environment = UiTextFonts.Resolve(ctx, ctx.Session.CurrentExecution, input.Font).CaptureEnvironment();
         if (environment != null && input.EditorFont.HasValue)
         {
-            UiMeasureInputs? editor = UiTextFonts.Resolve(ctx.Metrics, ctx.Session.CurrentExecution, input.EditorFont.Value, UiTextPurpose.Editor).CaptureEnvironment();
+            UiMeasureInputs? editor = UiTextFonts.Resolve(ctx, ctx.Session.CurrentExecution, input.EditorFont.Value, UiTextPurpose.Editor).CaptureEnvironment();
             environment = editor == null ? null : UiMeasureInputs.Join(environment, editor);
         }
         // The old idle snapshot does not promise environment purity at the next synchronization.

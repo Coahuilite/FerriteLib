@@ -68,14 +68,13 @@ public readonly struct UiTextRun
 {
     private readonly ITextMetrics metrics;
     private readonly IUiDrawing? drawing;
-    internal UiTextRun(ITextMetrics metrics, IUiDrawing? drawing, UiTextFont requested, UiTextPurpose purpose, string path = "(unscoped)")
+    internal UiTextRun(ITextMetrics metrics, IUiDrawing? drawing, UiTextFont requested, UiTextPurpose purpose, string path = "(unscoped)", UiFontCapabilityCache? capabilities = null)
     {
         this.metrics = metrics ?? throw new ArgumentNullException(nameof(metrics)); this.drawing = drawing;
         Requested = requested; Purpose = purpose;
         Path = path;
-        bool supported = !requested.Size.HasValue || (metrics as IUiTextFontMetrics)?.Supports(purpose) == true
-            && (drawing as IUiTextFontDrawing)?.Supports(purpose) == true
-            && (purpose != UiTextPurpose.Editor || drawing is IUiTextFontEditing);
+        bool supported = !requested.Size.HasValue || (capabilities?.Resolve(metrics, drawing, purpose)
+            ?? UiFontCapabilitySnapshot.Read(metrics, drawing, purpose));
         Font = supported ? requested : new UiTextFont(requested.Alias);
         FallbackReason = supported ? null : "host does not support " + purpose;
     }
@@ -90,7 +89,8 @@ public readonly struct UiTextRun
         ? ((IUiTextFontMetrics)metrics).MeasureWidth(text, Font, Purpose) : metrics.MeasureWidth(text, Font.Alias);
     public UiMeasureInputs? CaptureEnvironment() => Font.Size.HasValue
         ? ((IUiTextFontMetrics)metrics).CaptureEnvironment(Font, Purpose) : (metrics as IUiTextMetricsEnvironment)?.CaptureEnvironment(Font.Alias);
-    internal UiTextRun WithMetrics(ITextMetrics source) => new(source, drawing, Font, Purpose, Path);
+    internal UiTextRun WithMetrics(ITextMetrics source, UiFontCapabilityCache? capabilities = null)
+        => new(source, drawing, Font, Purpose, Path, capabilities);
     public UiNativeEditResult Edit(UiNativeEdit request, UiColour? colour = null)
     {
         if (Purpose != UiTextPurpose.Editor) throw new InvalidOperationException("Resolve an Editor run before editing.");

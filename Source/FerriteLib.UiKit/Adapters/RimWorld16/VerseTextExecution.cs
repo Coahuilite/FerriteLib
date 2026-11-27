@@ -3,7 +3,7 @@ using System;
 namespace FerriteLib.UiKit.Kernel;
 
 /// <summary>Text capabilities over one native owner; never duplicates capture, focus, images or controls.</summary>
-public sealed class VerseTextExecution : IUiExecution, IUiTextFontDrawing, IUiTextFontEditing, IUiExecutionOwner, IDisposable
+public sealed class VerseTextExecution : IUiExecution, IUiTextFontDrawing, IUiTextFontEditing, IUiExecutionOwner, IDisposable, IUiFixedTextFontCapabilities
 {
     private readonly bool ownsOwner;
     public VerseTextExecution() : this(new VerseUiExecution(), true) { }

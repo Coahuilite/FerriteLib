@@ -26,6 +26,8 @@ internal static class FerriteLibApiTierTests
     private const string TierDocRelativePath = "docs/api-tiers.md";
 
     private const string StableHeading = "## Stable";
+    // Public-unstable classifications, including UiImmutableChoices and UiDiagnosticLogOptions
+    // (ExpectedEditorPresetFallback), are read from the tier document; only Stable is pinned here.
     private const string UnstableHeading = "## Public-unstable";
     private const string InternalizeHeading = "## Internalize-candidate";
 

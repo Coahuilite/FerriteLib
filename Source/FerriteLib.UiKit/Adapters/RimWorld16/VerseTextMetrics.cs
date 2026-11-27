@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace FerriteLib.UiKit.Kernel;
 
 /// <summary>Optional production ruler composed over the unchanged legacy ruler.</summary>
-public sealed class VerseTextMetrics : ITextMetrics, IUiTextMetricsEnvironment, IUiTextFontMetrics
+public sealed class VerseTextMetrics : ITextMetrics, IUiTextMetricsEnvironment, IUiTextFontMetrics, IUiFixedTextFontCapabilities
 {
     public VerseTextMetrics(VerseFerriteTextMetrics source) { Source = source ?? throw new ArgumentNullException(nameof(source)); }
     public VerseFerriteTextMetrics Source { get; }

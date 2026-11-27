@@ -7,6 +7,7 @@ namespace FerriteLib.UiKit.Kernel;
 internal sealed class UiRegionDrawing : IUiDrawing, IUiTextFontDrawing, IUiTextFontEditing
 {
     private readonly IUiDrawing drawing;
+    internal IUiDrawing CapabilitySource => drawing;
     private UiLayoutPoint origin;
     internal UiRegionDrawing(IUiDrawing drawing, UiLayoutPoint origin) { this.drawing = drawing; this.origin = origin; }
     private UiLayoutRect Rect(UiLayoutRect r) => new(r.X - origin.X, r.Y - origin.Y, r.Width, r.Height);

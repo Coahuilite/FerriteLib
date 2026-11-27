@@ -89,6 +89,7 @@ public sealed partial class UiSession : IDisposable
     }
     public UiFrame Input { get; private set; } = new UiFrame(UiFramePhase.None, inputAllowed:false);
     private IUiExecution? execution;
+    internal UiFontCapabilityCache FontCapabilities { get; } = new();
     internal IUiExecution? CurrentExecution => execution;
     public IUiExecution Execution => execution ?? throw new InvalidOperationException("Drawing or native input requires an explicit execution scope.");
     public IUiDrawing Drawing => regionDrawing ?? Execution;
@@ -138,6 +139,7 @@ public sealed partial class UiSession : IDisposable
         if(!ReferenceEquals(Input,frame))
             passBeganWithPrimaryPress=frame.Phase==UiFramePhase.MouseDown&&frame.Button==0;
         Input = frame;
+        if (!ReferenceEquals(this.execution, execution)) FontCapabilities.Clear();
         this.execution = execution;
         PointerInputAllowed = frame.InputAllowed;
     }
@@ -1599,6 +1601,7 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
         IUiDiagnosticOutput? output = DiagnosticOutput;
         DiagnosticOutput = null;
         execution = null;
+        FontCapabilities.Clear();
         Input = new UiFrame(UiFramePhase.None, inputAllowed: false);
         PointerInputAllowed = false;
         if (errors.Count != 0)

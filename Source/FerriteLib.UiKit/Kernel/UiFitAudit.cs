@@ -389,7 +389,7 @@ public static class UiFitAudit
         bool domainOutput = UiDomainDiagnostics.OwnsOutput(UiDiagnosticHub.ActiveOutput);
         ITextMetrics? ruler = subscription == null && !domainOutput ? metrics : UiDiagnosticHub.ActiveMetrics;
         if (ruler == null || subscription == null && Saturated) return;
-        UiTextRun measured = run.WithMetrics(ruler);
+        UiTextRun measured = run.WithMetrics(ruler, UiDiagnosticHub.ActiveSession?.FontCapabilities);
         if (measured.Font != run.Font)
         {
             ReportStyleFallback(run.Path, run.Purpose.ToString(), "FontSize", run.Font.Size!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), "fit metrics do not support " + run.Purpose);

@@ -39,7 +39,7 @@ internal sealed partial class UiLayoutEngine
                     : (ctx.Metrics as IUiTextMetricsEnvironment)?.CaptureEnvironment(Requested.Alias);
                 return Equals(Environment, current);
             }
-            UiTextRun run = UiTextFonts.Resolve(ctx.Metrics, ctx.Session.CurrentExecution, Requested, Purpose);
+            UiTextRun run = UiTextFonts.Resolve(ctx, ctx.Session.CurrentExecution, Requested, Purpose);
             return run.Font == Effective && Equals(Environment, run.CaptureEnvironment());
         }
     }
@@ -219,7 +219,7 @@ internal sealed partial class UiLayoutEngine
         var result = new List<RegionFont>();
         foreach (var fact in ctx.Properties.TextRuns)
         {
-            UiTextRun run = UiTextFonts.Resolve(ctx.Metrics, ctx.Session.CurrentExecution, fact.Value.Requested, fact.Key);
+            UiTextRun run = UiTextFonts.Resolve(ctx, ctx.Session.CurrentExecution, fact.Value.Requested, fact.Key);
             result.Add(new RegionFont { Requested = run.Requested, Purpose = run.Purpose, Effective = run.Font, Environment = run.CaptureEnvironment() });
         }
         return result;

@@ -240,6 +240,8 @@ Existing Stable dependencies/signatures/defaults keep their tier and meaning. Th
   standalone callbacks and lifecycle are in [domain diagnostics](development/0.8/ui-diagnostics.md).
 - `UiDiagnosticLogOptions` — output policy only; in 0.9, optional `ExpectedEditorPresetFallback` coalesces one explicitly accepted actual limitation ([0.9 diagnostic options](development/0.9/ui-diagnostics.md)); never enables fit/timing/geometry or changes old callers.
 
+- `UiImmutableChoices` — explicit immutable outer choice sequence (`UiImmutableChoices<T>`); freeze once and reuse in the region and binding capture paths, retaining typed values and label/help metadata. [Wave 1 contract](openspec/changes/fl09-axiomatic-wave1/specs/core/binding-reactivity/spec.md).
+
 - `UiTextFont` — resource alias plus optional logical GUI size, validated in1..96.
 - `UiTextPurpose` — label/editor capability and fallback discriminator.
 - `IUiTextFontMetrics` — optional numeric measurement and truthful environment capability.

@@ -132,9 +132,14 @@ public sealed partial class UiBindings
         public override Type? ChoiceValueType => typeof(T);
 
         public override object GetListBoxed() => get();
-        public override object CaptureBoxed() => new List<UiChoice<T>>(get()).AsReadOnly();
+        public override object CaptureBoxed()
+        {
+            IReadOnlyList<UiChoice<T>> source = get();
+            return source is UiImmutableChoices<T> immutable ? immutable : new List<UiChoice<T>>(source).AsReadOnly();
+        }
         public override IReadOnlyList<UiChoice<object?>> Choices(object list)
         {
+            if (list is UiImmutableChoices<T> immutable) return immutable.Erase(immutable.Count);
             var result = new List<UiChoice<object?>>();
             foreach (var c in (IReadOnlyList<UiChoice<T>>)list)
                 result.Add(new UiChoice<object?>(c.Text, c.Value, c.HelpRef,c.TextKey));
@@ -145,6 +150,7 @@ public sealed partial class UiBindings
         {
             var source = (IReadOnlyList<UiChoice<T>>)list;
             count = source.Count;
+            if (source is UiImmutableChoices<T> immutable) return immutable.Erase(maximum);
             var result = new List<UiChoice<object?>>();
             for (int i = 0; i < Math.Min(count, maximum); i++)
             {

@@ -22,11 +22,18 @@ public static class UiTextFonts
         if (run.FallbackReason != null) UiFitAudit.ReportFontFallback(elementPath, run);
         return run;
     }
+    internal static UiTextRun Resolve(UiWidgetContext context, IUiDrawing? drawing, UiTextFont font,
+        UiTextPurpose purpose = UiTextPurpose.Label, string elementPath = "(unscoped)")
+    {
+        var run = new UiTextRun(context.Metrics, drawing, font, purpose, elementPath, context.Session.FontCapabilities);
+        if (run.FallbackReason != null) UiFitAudit.ReportFontFallback(elementPath, run);
+        return run;
+    }
     public static UiTextRun Resolve(UiWidgetContext context, UiTextPurpose purpose = UiTextPurpose.Label)
         => For(context, context.Theme.Styles.Font, purpose);
     internal static UiTextRun For(UiWidgetContext ctx, UiFont? alias = null, UiTextPurpose purpose = UiTextPurpose.Label)
     {
-        var run = Resolve(ctx.Metrics, ctx.Session.CurrentDrawing, new UiTextFont(alias ?? ctx.Theme.Styles.Font, ctx.Theme.ReadFontSize), purpose, ctx.ElementPath);
+        var run = Resolve(ctx, ctx.Session.CurrentDrawing, new UiTextFont(alias ?? ctx.Theme.Styles.Font, ctx.Theme.ReadFontSize), purpose, ctx.ElementPath);
         ctx.Properties.TextRuns[purpose] = new UiTextFontFact(run);
         return run;
     }

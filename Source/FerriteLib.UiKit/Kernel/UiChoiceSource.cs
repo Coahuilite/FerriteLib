@@ -6,18 +6,15 @@ internal static class UiChoiceSource
 {
     internal static IReadOnlyList<UiChoice<object?>> Prefix(IUiBindingAccess reader, UiElementSpec spec, IUiTranslation translation, int maximum, out int count)
     {
-        var result = new List<UiChoice<object?>>();
         if (spec.Choices.Count == 0)
         {
             IReadOnlyList<UiChoice<object?>> source = reader.Choices(ChoiceKey(spec)).Prefix(maximum, out count);
-            foreach (var choice in source) result.Add(new UiChoice<object?>(Label(choice, translation), choice.Value, choice.HelpRef));
+            return ResolveLabels(source, translation);
         }
-        else
-        {
-            count = spec.Choices.Count;
-            for (int i = 0; i < Math.Min(count, maximum); i++)
-            { var choice = spec.Choices[i]; result.Add(new UiChoice<object?>(Label(choice, translation), choice.Value, choice.HelpRef)); }
-        }
+        var result = new List<UiChoice<object?>>();
+        count = spec.Choices.Count;
+        for (int i = 0; i < Math.Min(count, maximum); i++)
+        { var choice = spec.Choices[i]; result.Add(new UiChoice<object?>(Label(choice, translation), choice.Value, choice.HelpRef)); }
         return result.AsReadOnly();
     }
     internal static string Label<T>(UiChoice<T> choice,IUiTranslation translation)=>choice.TextKey.Length==0?choice.Text:translation.Translate(choice.TextKey);
@@ -37,15 +34,25 @@ internal static class UiChoiceSource
 
     internal static IReadOnlyList<UiChoice<object?>> Read(IUiBindingAccess reader, UiElementSpec spec,IUiTranslation translation)
     {
-        var result = new List<UiChoice<object?>>();
         if(spec.Choices.Count==0)
         {
             UiBindings.VerifyReaderKey(reader,ChoiceKey(spec),UiBindingRole.Choices);
-            foreach(var choice in reader.Choices(ChoiceKey(spec)).Read())
-                result.Add(new UiChoice<object?>(Label(choice,translation),choice.Value,choice.HelpRef));
+            return ResolveLabels(reader.Choices(ChoiceKey(spec)).Read(), translation);
         }
-        else foreach (var choice in spec.Choices)
+        var result = new List<UiChoice<object?>>();
+        foreach (var choice in spec.Choices)
             result.Add(new UiChoice<object?>(Label(choice,translation), choice.Value, choice.HelpRef));
+        return result.AsReadOnly();
+    }
+
+    private static IReadOnlyList<UiChoice<object?>> ResolveLabels(IReadOnlyList<UiChoice<object?>> source, IUiTranslation translation)
+    {
+        // Keep translation calls at the original read boundary. Only a sealed, already resolved
+        // choice sequence can bypass the second projection.
+        if (source is IUiImmutableChoiceList immutable && immutable.LabelsResolved) return source;
+        var result = new List<UiChoice<object?>>();
+        foreach (var choice in source)
+            result.Add(new UiChoice<object?>(Label(choice, translation), choice.Value, choice.HelpRef));
         return result.AsReadOnly();
     }
 }
