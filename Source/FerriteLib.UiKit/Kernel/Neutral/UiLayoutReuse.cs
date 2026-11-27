@@ -49,6 +49,16 @@ public interface IUiTextMetricsEnvironment
     UiMeasureInputs? CaptureEnvironment(UiFont font);
 }
 
+/// <summary>
+/// Optional transparent ruler forwarding contract. The named source supplies the actual synchronous
+/// dimensions, font capability and environment unchanged; the wrapper may only observe the calls.
+/// This is not a measurement-environment version or a new requirement on ordinary metrics authors.
+/// </summary>
+public interface IUiTextMetricsSource
+{
+    ITextMetrics NativeTextMetricsSource { get; }
+}
+
 /// <summary>A captured input set and its calculation over those exact captured values.</summary>
 public sealed class UiMeasurement
 {

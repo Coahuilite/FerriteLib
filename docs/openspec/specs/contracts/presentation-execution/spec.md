@@ -115,7 +115,7 @@ Repaint pass SHALL 先同步再绘制，所以逐 pass 执行与分层执行产�
 ### Requirement: FL09-TIER-SAFE 不读普通 getter 的展示默认只在 Repaint
 不论页面是否启用分层执行，内置展示 wrapper 中不调用普通 getter 的展示工作 SHALL 在声明了展示隔离能力的执行后端上只在 Repaint 执行。这类工作包括：静态 TextKey 或字面文本、tracked 展示值、按钮与复选框的纯绘制部分。operate、控件调用、请求与资格 SHALL 仍然逐 pass 执行。这些展示的 fit 结论与样式回退诊断在 Repaint 报告。缺少该能力的后端、自定义 widget 与编辑器 SHALL 保持原逐 pass 执行。这个默认不需要作者声明，也不改变任何普通 getter 的调用。
 
-自定义 widget／编辑器的上文默认 SHALL 保持；只有作者另外实现并在区域明确采用 FL09-REGION-PARTICIPANT 时，才使用其新 Operate／Paint 分界。单有接口或 source 登记不改变旧 Draw；新纯 Paint 不得包含普通业务读取、控件调用或请求。
+自定义 widget／编辑器的上文默认 SHALL 保持；只有作者另外实现并在区域明确采用 FL09-REGION-PARTICIPANT 时，才使用其新 Operate／Paint 分界。单有接口或 source 登记不改变旧 Draw；新纯 Paint 不得包含普通业务读取、控件调用或请求。1.7 stock Waylith 后端可只为已经采用的纯 Paint 隔离实际 label style，并使用其原生绘制接口提交文本，不调用会消费 pending control name 的 `GUI.Label`；普通旧 Draw 与尚未采用的原生控件顺序仍按原路径执行。区域专用能力不授予旧展示 wrapper 的默认跳过权限。
 
 #### Scenario: Layout 事件到达只有静态标签和按钮的页面
 - **WHEN** 非 Repaint pass 执行

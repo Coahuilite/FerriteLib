@@ -45,5 +45,6 @@ Keep a lesson when a real error, correction, rework or missed check yields a reu
 - [Carrier and packaging](docs/memory/carrier-and-packaging.md) — select, identify and protect the actual build and delivery inputs.
 - [Verification and traps](docs/memory/verification-and-traps.md) — distinguish host evidence from modeled results and avoid misleading observations.
 - [Ecosystem growth protocol](docs/memory/ecosystem-growth-protocol.md) — compose, promote or exempt based on real ownership and evidence.
+- [Spec recovery and axiomatic audit](docs/memory/spec-recovery-and-axiomatic-audit.md) — four-step as-built spec recovery, four-category drift audit, Axiomatic Design coupling check, and OpenSpec-first refactor discipline.
 
 Previous context and cold history are preserved in `git show e320e25:MEMORY.md` and `git show e320e25:OBLIVIONIS.md`.

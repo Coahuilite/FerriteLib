@@ -65,7 +65,7 @@ public sealed partial class UiNode
             Properties.ReleaseResolutionCache();
             ResetCustomState(errors);
             foreach(var slot in slots.Values){if(slot.Editor is IUiEditState editor)editor.Suspend();slot.Editor=null;slot.EditorTarget=null;slot.ChartIdentity=null;}
-            slots.Clear();EditingState=null;children.Clear();Parent=null;
+            slots.Clear();EditingState=null;children.Clear();Parent=null;PointerProjection = null;
         }
         if (errors?.Count > 0) throw new AggregateException("Node released; one or more owned releases failed at '" + Path + "'.", errors);
     }
@@ -199,6 +199,20 @@ public sealed partial class UiNode
         IsDirty = true;
         session.NodeMarkedDirty(this);
     }
+    private string? fallbackScope, fallbackKind;
+    private long fallbackRegistration;
+    private UiFont fallbackFont;
+    internal UiFont FallbackFont(string scope)
+    {
+        if (fallbackScope != scope || fallbackKind != Kind || fallbackRegistration != UiWidgetRegistry.RegistrationRevision)
+        {
+            fallbackFont = UiWidgetRegistry.GetFallbackFont(scope, Kind, out fallbackRegistration);
+            fallbackScope = scope; fallbackKind = Kind;
+        }
+        return fallbackFont;
+    }
+
+    internal UiPointerProjection? PointerProjection;
     internal long RegionRevision;
     internal UiRegionAttachment? RegionAttachment;
     private UiRegionAttachment? CurrentRegion

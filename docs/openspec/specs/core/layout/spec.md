@@ -164,6 +164,7 @@ SHALL 在区域边界停止后代纯 Build／Capture／Measure、上下文解析
 也不得把同样逐字段投影／格式化／几何工作移入 CaptureCurrent；有完整不变证据的生产源应在边界
 核对来源域，只投影实际变化分项，源捕获成本仍计入更新工作。
 真实 interactive／unknown 操作与当次有效位置／clip 变换继续，不能把总成本承诺为任意图 O(变化节点)。
+命中投影在原 mounted node 保留实际不可变 pointer schedule（或库自有纯 bounds-only 几何）的已投影段；布局／窗口位置、滚动、clip、有效输入资格或 schedule 改变时重投影相应段。动态与第三方 pointer producer 依原判定和次序鲜读，不根据 kind 字符串推定纯度。成员与顺序不变时复用命中表，按实际变化替换相应页；成员或段长度改变时按当前完整顺序重建。
 
 部分表示变化 SHALL 利用真实未变分项／分支记录保留其纯结果，只重建实际变化闭包；
 成员、顺序、自然尺寸、后续兄弟、共享列、Scroll 内容／滚动条预留／clamp 和 popup／hit SHALL 共同传播并成功发布。

@@ -33,6 +33,12 @@ public sealed class VerseFerriteTextMetrics : ITextMetrics, IUiTextMetricsEnviro
     internal static bool SupportsTextPurpose(UiTextPurpose purpose) => purpose == UiTextPurpose.Label
         ? HasUnityFontEnvironment || Has17FontProvider && NumericLabels17 : purpose == UiTextPurpose.Editor && HasUnityFontEnvironment;
 
+#if FER_RW17
+    // The selected native label style is shared with the ruler. Getter applies the owner’s
+    // current alignment and wrap fields; callers isolate these mutable label values.
+    internal static GUIStyle CurrentLabelStyle() => Verse.Text.CurFontStyle;
+#endif
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static T WithFontSize<T>(UiTextFont font, bool wrap, Func<T> action)
     {

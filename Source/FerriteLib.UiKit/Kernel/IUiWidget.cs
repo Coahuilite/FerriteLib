@@ -39,3 +39,10 @@ internal interface IUiIsolatedPaint
     bool CanIsolatePaint { get; }
     void IsolatePaint(System.Action paint);
 }
+
+// The backend can safely render explicitly pure region Paint, but has not certified deferred
+// legacy Draw (including its native control-name ordering).
+internal interface IUiRegionOnlyIsolatedPaint : IUiIsolatedPaint
+{
+    bool CanValidateMetricReceipts(ITextMetrics ruler);
+}

@@ -78,7 +78,8 @@ internal sealed partial class UiLayoutEngine
     internal void ReleaseLayoutCaches()
     {
         ReleasePipeline();
-        contentLayers = null;
+        contentLayers = retainedContentLayers = null;
+        retainedPointerSegments = null;
         ReleaseRegions(); Regions = null;
         layoutScopes.Clear(); textMetricsCache = null; activeLayoutScope = null;
         cachedSnapshot = null; lastEntries = new PageTable<PlacedEntry>(Array.Empty<PlacedEntry>()); widgetInstances.Clear(); repeatStates.Clear();

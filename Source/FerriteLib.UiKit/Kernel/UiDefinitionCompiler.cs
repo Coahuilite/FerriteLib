@@ -4,13 +4,52 @@ namespace FerriteLib.UiKit.Kernel;
 /// <summary>The common declaration contract for XML and C# definitions, page roots and item templates.</summary>
 internal sealed class UiDefinitionCompiler
 {
-    internal static UiBindingRole BindingRole(string scope,UiElementSpec spec,string attribute) { var role=UiWidgetRegistry.Schema(scope,spec.Kind)?.Binding(attribute)??UiBindingRole.None;return role!=UiBindingRole.None?role:UiAttributeSchema.StandardBinding(attribute); }
+    internal static UiBindingRole BindingRole(string scope,UiElementSpec spec,string attribute)
+        => BindingRole(UiWidgetRegistry.Schema(scope,spec.Kind), attribute);
+    private static UiBindingRole BindingRole(UiAttributeSchema? schema, string attribute)
+    {
+        var role = schema?.Binding(attribute) ?? UiBindingRole.None;
+        return role != UiBindingRole.None ? role : UiAttributeSchema.StandardBinding(attribute);
+    }
+
+    // A declaration may be reused across rows/hosts, but its current scoped schema can change
+    // when a local kind overrides a core fallback. Cache only the immutable declaration projection,
+    // keyed by the actual schema; never cache a successful reader or endpoint validation.
+    internal sealed class DirectChoicePlan
+    {
+        internal readonly UiAttributeSchema? Schema;
+        internal readonly string[] Keys;
+        internal DirectChoicePlan(UiElementSpec spec, UiAttributeSchema? schema)
+        {
+            Schema = schema;
+            var keys = new List<string>();
+            foreach (var attribute in spec.Attributes)
+                if (attribute.Value.Length != 0 && BindingRole(schema, attribute.Key) == UiBindingRole.Choices)
+                    keys.Add(attribute.Value);
+            Keys = keys.ToArray();
+        }
+    }
+
     private readonly string source;
     private readonly IUiBindingAccess? bindings;
     internal static void VerifyReaderKeys(string source,IUiBindingAccess reader,UiElementSpec spec,string path)
     {
         try
         {
+            if (reader is UiBindings direct)
+            {
+                if (spec.Attributes.Count == 0) return;
+                UiAttributeSchema? schema = UiWidgetRegistry.Schema(source, spec.Kind);
+                DirectChoicePlan? plan = spec.DirectReaderChoices;
+                if (plan == null || !ReferenceEquals(plan.Schema, schema))
+                    spec.DirectReaderChoices = plan = new DirectChoicePlan(spec, schema);
+                // The sealed registry mints its own value/choice endpoints; missing value keys were
+                // already permitted here. A choice still must exist with the right type on this call.
+                foreach (string key in plan.Keys) direct.ChoiceType(key);
+                return;
+            }
+            // Forwarding readers can change owners/endpoints; preserve their original live validation
+            // (including the order of schema and endpoint reads) on every synchronization.
             foreach(var attribute in spec.Attributes)
                 UiBindings.VerifyReaderKey(reader,attribute.Value,BindingRole(source,spec,attribute.Key));
         }

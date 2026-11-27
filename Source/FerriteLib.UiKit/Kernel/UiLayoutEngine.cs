@@ -131,7 +131,9 @@ internal sealed partial class UiLayoutEngine
     private int drawContextGeneration;
     private bool tieredDraw, repaintDraw;
     private IUiIsolatedPaint? displayIsolation;
-    private List<UiPointerLayer>? contentLayers;
+    private PageTable<UiPointerLayer>? contentLayers, retainedContentLayers;
+    private List<UiPointerLayer[]>? retainedPointerSegments;
+    private UiLayoutRect? contentClip;
     private UiLayoutRect contentViewport;
     private int contentScrollRevision;
 
@@ -201,6 +203,7 @@ internal sealed partial class UiLayoutEngine
         var priorRegionBoxes = regionBoxes; var priorRegionLeaves = regionLeaves;
         ctx.Session.LayoutWork.Passes++;
         drawContextGeneration++;
+        arrangingRegistryRevision = UiWidgetRegistry.RegistrationRevision;
         contentLayers = null;
         layoutPass++;
         candidateRevisions.Clear();
@@ -613,11 +616,11 @@ internal sealed partial class UiLayoutEngine
         try
         {
             if (!tieredDraw || contentLayers == null || !contentViewport.Equals(viewport)
-                || contentScrollRevision != ctx.Session.ScrollRevision)
+                || contentScrollRevision != ctx.Session.ScrollRevision || !Nullable.Equals(contentClip, ctx.Session.CurrentClip))
             {
-                contentLayers = new List<UiPointerLayer>();
-                CollectPointerLayers(lastEntries, 0, lastEntries.Count, ctx, new UiLayoutPoint(viewport.X, viewport.Y), null, UiLayoutPoint.Zero, ctx.Session.CurrentClip, contentLayers);
+                contentLayers = ProjectPointerLayers(ctx, viewport, ctx.Session.CurrentClip);
                 contentViewport = viewport;
+                contentClip = ctx.Session.CurrentClip;
                 contentScrollRevision = ctx.Session.ScrollRevision;
             }
             ctx.Session.SetContentInputLayers(contentLayers);
@@ -626,15 +629,86 @@ internal sealed partial class UiLayoutEngine
         }
         catch
         {
-            contentLayers = null;
+            contentLayers = retainedContentLayers = null;
+            retainedPointerSegments = null;
             ctx.Session.AbortHitPass();
             throw;
         }
         finally { displayIsolation = null; }
     }
 
+    private PageTable<UiPointerLayer> ProjectPointerLayers(UiWidgetContext ctx, UiLayoutRect viewport, UiLayoutRect? clip)
+    {
+        var segments = new List<UiPointerLayer[]>();
+        CollectPointerLayers(lastEntries, 0, lastEntries.Count, ctx, viewport.Position, null, UiLayoutPoint.Zero, clip, segments);
+        // Stable membership shares the last published table. Even when an ordinary widget must
+        // read a live pointer source, an equal segment is not a changed geometric publication.
+        PageTable<UiPointerLayer>? table = retainedContentLayers;
+        List<UiPointerLayer[]>? previous = retainedPointerSegments;
+        if (table != null && previous != null && previous.Count == segments.Count)
+        {
+            Dictionary<int, UiPointerLayer>? changes = null;
+            int offset = 0;
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var before = previous[i]; var after = segments[i];
+                if (before.Length != after.Length || before[0].Owner != after[0].Owner) { table = null; break; }
+                if (!ReferenceEquals(before, after))
+                    for (int j = 0; j < after.Length; j++)
+                        if (!SamePointerLayer(before[j], after[j]))
+                            (changes ??= new())[offset + j] = after[j];
+                offset += after.Length;
+            }
+            if (table != null)
+            {
+                if (changes != null) table = table.Replace(changes);
+                UiRegionWork.Count(ctx.Session, changes == null ? UiRegionWork.Kind.HitTableReuse : UiRegionWork.Kind.HitTablePatch);
+            }
+        }
+        else table = null;
+        if (table == null)
+        {
+            var flat = new List<UiPointerLayer>();
+            foreach (var segment in segments) flat.AddRange(segment);
+            table = new PageTable<UiPointerLayer>(flat);
+            UiRegionWork.Count(ctx.Session, UiRegionWork.Kind.HitTableBuild);
+        }
+        retainedPointerSegments = segments;
+        return retainedContentLayers = table;
+    }
+
+    private static bool SamePointerLayer(UiPointerLayer before, UiPointerLayer after)
+        => before.Owner == after.Owner && before.Bounds.Equals(after.Bounds) && Nullable.Equals(before.Clip, after.Clip)
+            && before.HasOperation == after.HasOperation;
+
+    private static UiPointerLayer[] ProjectKnownPointer(PlacedEntry entry, UiWidgetContext ctx, object source,
+        UiLayoutRect rect, UiLayoutPoint origin, UiLayoutRect? clip, bool eligible, IReadOnlyList<UiPointerRegion>? localRegions,
+        bool fixedBand = false)
+    {
+        var window = new UiLayoutRect(rect.X + origin.X, rect.Y + origin.Y, rect.Width, rect.Height);
+        UiPointerProjection? prior = entry.Node.PointerProjection;
+        if (prior != null && prior.Matches(source, window, clip, eligible))
+        {
+            UiRegionWork.Count(ctx.Session, UiRegionWork.Kind.HitSegmentReuse);
+            return prior.Layers;
+        }
+        int count = !eligible ? 0 : fixedBand ? 1 : localRegions?.Count ?? 0;
+        var layers = new UiPointerLayer[count + 1];
+        string owner = entry.Node.Id.Key;
+        layers[0] = new UiPointerLayer(owner, default, hasOperation: false);
+        if (fixedBand && count != 0) layers[1] = new UiPointerLayer(owner, window, clip);
+        else for (int i = 0; i < count; i++)
+        {
+            UiPointerRegion pointer = localRegions![i]; UiLayoutRect b = pointer.Bounds;
+            layers[i + 1] = new UiPointerLayer(owner, new UiLayoutRect(window.X + b.X, window.Y + b.Y, b.Width, b.Height), clip, pointer.HasOperation);
+        }
+        entry.Node.PointerProjection = new UiPointerProjection(source, window, clip, eligible, layers);
+        UiRegionWork.Count(ctx.Session, UiRegionWork.Kind.HitSegmentBuild);
+        return layers;
+    }
+
     private void CollectPointerLayers(IReadOnlyList<PlacedEntry> entries, int start, int end, UiWidgetContext ctx,
-        UiLayoutPoint viewportPosition, UiLayoutPoint? nativeOrigin, UiLayoutPoint windowOrigin, UiLayoutRect? clip, List<UiPointerLayer> layers)
+        UiLayoutPoint viewportPosition, UiLayoutPoint? nativeOrigin, UiLayoutPoint windowOrigin, UiLayoutRect? clip, List<UiPointerLayer[]> segments)
     {
         for (int index = start; index < end; index++)
         {
@@ -645,25 +719,31 @@ internal sealed partial class UiLayoutEngine
                 // The schedule is immutable Build output. Only current placement/clip conversion
                 // remains; do not resolve a context or call the old pointer producer again.
                 entry.Node.IsDisabled = entry.Region.Failed || ResolveDisabled(entry.Spec, ctx.Bindings, entry.Node, ctx.Session);
-                layers.Add(new UiPointerLayer(entry.Node.Id.Key, default, hasOperation: false));
-                if (!entry.Region.Failed && !ctx.Session.IsTripped(entry.Node) && !entry.Node.PresentationUnavailable)
-                    foreach (UiPointerRegion pointer in entry.Region.Display!.PointerRegions)
-                    {
-                        UiLayoutRect b = pointer.Bounds;
-                        layers.Add(new UiPointerLayer(entry.Node.Id.Key,
-                            new UiLayoutRect(rect.X + windowOrigin.X + b.X, rect.Y + windowOrigin.Y + b.Y, b.Width, b.Height), clip, pointer.HasOperation));
-                    }
+                bool eligible = !entry.Region.Failed && !ctx.Session.IsTripped(entry.Node) && !entry.Node.PresentationUnavailable;
+                UiRegionDisplay? display = entry.Region.Display;
+                segments.Add(ProjectKnownPointer(entry, ctx, (object?)display ?? entry.Region, rect, windowOrigin, clip, eligible, display?.PointerRegions));
                 continue;
             }
             UiWidgetContext local = DrawContextForEntry(entry, ctx, windowOrigin);
             entry.Node.IsDisabled = ResolveDisabled(entry.Spec, local);
             if (entry.Widget != null)
             {
-                // Even an undescribed node has a paint-order marker; it does not acquire an opaque hit box.
-                layers.Add(new UiPointerLayer(entry.Node.Id.Key, default, hasOperation: false));
                 IUiPointerLayout? layout = UiWidgetCapabilities.Pointer(entry.Widget);
-                if (layout != null && !ctx.Session.IsTripped(entry.Node) && !entry.Node.PresentationUnavailable)
+                bool eligible = !ctx.Session.IsTripped(entry.Node) && !entry.Node.PresentationUnavailable;
+                // These exact closed built-ins have a single bounds-only region; a widget with
+                // no producer has only its paint-order marker. Do not infer purity from kind text.
+                bool fixedBand = entry.Widget is Widgets.ButtonWidget || entry.Widget is Widgets.CheckboxWidget;
+                if (layout == null || fixedBand)
                 {
+                    segments.Add(ProjectKnownPointer(entry, ctx, entry.Widget, rect, windowOrigin, clip, eligible && fixedBand, null, fixedBand));
+                }
+                else
+                {
+                    var layers = new List<UiPointerLayer> { new(entry.Node.Id.Key, default, hasOperation: false) };
+                    // Opaque third-party producers and dynamic built-ins keep the original actual
+                    // call, qualification, fault attribution, and order at each capture boundary.
+                    if (eligible)
+                    {
                     var regions = new List<UiPointerRegion>();
                     UiNode previous = ctx.Session.EnterNode(entry.Node);
                     try
@@ -671,6 +751,7 @@ internal sealed partial class UiLayoutEngine
                         UiSessionGuard.MeasureOrFallback(local, entry.Node.Path, entry.Widget.Kind,
                             entry.Node.Path, 0, () =>
                             {
+                                UiRegionWork.Count(ctx.Session, UiRegionWork.Kind.HitDynamicRead);
                                 regions.AddRange(layout.PointerRegions(local, new UiLayoutRect(0, 0, rect.Width, rect.Height)));
                                 return 0;
                             });
@@ -697,6 +778,8 @@ internal sealed partial class UiLayoutEngine
                         layers.Add(new UiPointerLayer(entry.Node.Id.Key, windowBounds, effectiveClip,
                             region.HasOperation));
                     }
+                    }
+                    segments.Add(layers.ToArray());
                 }
             }
             if (!IsScopedContainer(entry.ContainerKind)) continue;
@@ -711,7 +794,7 @@ internal sealed partial class UiLayoutEngine
                 childOrigin -= scroll;
             }
             CollectPointerLayers(entries, index + 1, index + entry.SubtreeCount, local,
-                viewportPosition, entry.Rect.Position, childOrigin, childClip, layers);
+                viewportPosition, entry.Rect.Position, childOrigin, childClip, segments);
             index += entry.SubtreeCount - 1;
         }
     }
@@ -758,7 +841,7 @@ internal sealed partial class UiLayoutEngine
         {
             // Resolve on every visit: mutable theme/property changes remain visible between collection
             // and drawing. Only the immutable context wrapper is retained, never eligibility or values.
-            UiFont font = UiWidgetRegistry.GetFallbackFont(ctx.Source, entry.Node.Kind);
+            UiFont font = entry.Node.FallbackFont(ctx.Source);
             UiTheme current = entry.Node.Properties.Apply(entry.Node, resolver?.Baseline ?? ctx.Theme, font);
             float width = entry.MeasureWidth > 0 ? entry.MeasureWidth : ctx.ViewWidth;
             if (unscoped == null || !ReferenceEquals(unscoped.Source, ctx.Source)
@@ -937,7 +1020,7 @@ internal sealed partial class UiLayoutEngine
                                 UiRegionWork.Count(ctx.Session, UiRegionWork.Kind.Unknown);
                             if (displayIsolation != null && entry.Region?.Participant != null)
                                 DrawRegion(entry, drawRect, entryCtx);
-                            else if (displayIsolation != null && entry.Widget is IUiDeferredDisplay)
+                            else if (displayIsolation != null && displayIsolation is not IUiRegionOnlyIsolatedPaint && entry.Widget is IUiDeferredDisplay)
                             {
                                 UiLayoutRect? clip = ctx.Session.CurrentClip;
                                 bool clipped = deferClipped == true && clip.HasValue && (clip.Value.Width <= 0f || clip.Value.Height <= 0f);
@@ -1013,11 +1096,10 @@ internal sealed partial class UiLayoutEngine
                 ctx.Session.SetScrollPosition(entry.Node,current);
                 if(moved)
                 {
-                    var layers=new List<UiPointerLayer>();
-                    CollectPointerLayers(lastEntries,0,lastEntries.Count,rootContext,viewportPosition,null,UiLayoutPoint.Zero,ctx.Session.HostViewport,layers);
-                    contentLayers = layers;
+                    contentLayers = ProjectPointerLayers(rootContext, contentViewport, ctx.Session.HostViewport);
+                    contentClip = ctx.Session.HostViewport;
                     contentScrollRevision = ctx.Session.ScrollRevision;
-                    ctx.Session.SetContentInputLayers(layers);
+                    ctx.Session.SetContentInputLayers(contentLayers);
                 }
                 // BeginScrollView may consume a wheel event and change the offset in this very pass.
                 UiLayoutPoint childWindowOrigin = new(scopeWindowOrigin.X - scrollPosition.X, scopeWindowOrigin.Y - scrollPosition.Y);
@@ -1151,7 +1233,7 @@ internal sealed partial class UiLayoutEngine
     private UiTheme ScopeTheme(UiWidgetContext ctx, UiNode node)
     {
         IReadOnlyList<UiStyleDeclaration>? chain = ctx.StyleChain;
-        UiFont fallbackFont = UiWidgetRegistry.GetFallbackFont(ctx.Source, node.Kind);
+        UiFont fallbackFont = node.FallbackFont(ctx.Source);
         if (styleResolver == null || chain == null || chain.Count == 0) return node.Properties.Apply(node, styleResolver?.Baseline ?? ctx.Theme, fallbackFont);
 
         // The scope NAME is the resolver's to read, and only the tree knows where it was written: handing the
@@ -1857,6 +1939,7 @@ internal sealed partial class UiLayoutEngine
     {
         internal UiElementSpec? Declaration;
         internal RepeatDeclarations? Declarations;
+        internal RepeatReaderProof? ReaderProof;
         internal string ItemsKey = "";
         internal string TemplateName = "";
         internal bool Initialized;
@@ -1867,7 +1950,7 @@ internal sealed partial class UiLayoutEngine
         {
             var copy = new RepeatState
             {
-                Declaration = Declaration, Declarations = Declarations?.Copy(),
+                Declaration = Declaration, Declarations = Declarations?.Copy(), ReaderProof = ReaderProof,
                 ItemsKey = ItemsKey,
                 TemplateName = TemplateName,
                 Initialized = Initialized, MaterializedPass = MaterializedPass, ItemsRevision = ItemsRevision
@@ -1931,6 +2014,7 @@ internal sealed partial class UiLayoutEngine
             state.Rows.Clear();
             state.DerivedByKey.Clear();
             state.Declarations = null;
+            state.ReaderProof = null;
             state.ItemsKey = itemsKey;
             state.TemplateName = templateName;
             state.Initialized = false;
@@ -1985,6 +2069,7 @@ internal sealed partial class UiLayoutEngine
     private void MaterializeRows(
         UiWidgetContext ctx, UiNode node, RepeatState state, string itemsKey, string templateName)
     {
+        state.ReaderProof = null;
         if (itemsKey.Length == 0 || templateName.Length == 0)
         {
             ReportRepeat(
@@ -2010,6 +2095,7 @@ internal sealed partial class UiLayoutEngine
         }
 
         IReadOnlyList<string> keys = ReadItemKeys(ctx, node, itemsKey);
+        RepeatReaderProof? checkedReader = RepeatReaderProof.Capture(ctx.Bindings, keys, template);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < keys.Count; i++)
         {
@@ -2025,6 +2111,8 @@ internal sealed partial class UiLayoutEngine
             UiDefinitionCompiler.VerifyReaderSubtree(scope,ctx.Bindings,derived,node.Path+"/"+derived.Id);
             state.Rows.Add(new ItemRow { Key = key, Index = i, Spec = derived });
         }
+        if (checkedReader is RepeatReaderProof proof && keys.Count == state.Rows.Count && proof.IsCurrent)
+            state.ReaderProof = proof;
 
         // A key the binding no longer supplies keeps no derived subtree: the session's prune releases its
         // nodes, and this table must not hold the shape of rows that no longer exist.

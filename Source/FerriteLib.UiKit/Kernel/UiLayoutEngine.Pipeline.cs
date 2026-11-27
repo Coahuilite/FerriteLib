@@ -50,6 +50,7 @@ internal sealed partial class UiLayoutEngine
     private UiTheme? pipelineTheme;
     private IUiTranslation? pipelineTranslation;
     private int pipelinePropertyRevision;
+    private long pipelineRegistryRevision, arrangingRegistryRevision;
     private bool hasLegacyMeasure, hasCustomDemand, hasReferenceHeight, hasDiagnosticCallbacks, notificationsCommitted, layoutInputChanged;
     private bool incrementalValidation, conservativeValidation, validationRequiresFull;
     private bool widthSensitiveFreshDomain;
@@ -64,6 +65,7 @@ internal sealed partial class UiLayoutEngine
         pipelineBindings = ctx.Bindings; pipelineMetrics = textMetricsCache!.Source;
         pipelineTheme = ctx.Theme; pipelineTranslation = ctx.Translation;
         pipelinePropertyRevision = ctx.Theme.PropertyRevision;
+        pipelineRegistryRevision = arrangingRegistryRevision;
         widthSensitiveFreshDomain = false;
         if (refreshInputs)
             foreach (UiElementSpec root in roots)
@@ -140,6 +142,7 @@ internal sealed partial class UiLayoutEngine
             || cachedAvailable.X != width || cachedAvailable.Y != height
             || cachedDefinitionRevision != DefinitionRevision(ctx) || cachedTranslationRevision != ctx.Translation.TranslationRevision
             || cachedHostLayoutRevision != ctx.Theme.LayoutRevision || pipelinePropertyRevision != ctx.Theme.PropertyRevision
+            || pipelineRegistryRevision != UiWidgetRegistry.RegistrationRevision
             || !ReferenceEquals(pipelineBindings, ctx.Bindings) || !ReferenceEquals(pipelineMetrics, ctx.Metrics)
             || !ReferenceEquals(pipelineTheme, ctx.Theme) || !ReferenceEquals(pipelineTranslation, ctx.Translation)) return false;
         return true;
@@ -187,8 +190,10 @@ internal sealed partial class UiLayoutEngine
         // These roles can change a peer's width or a scrollbar reservation without changing an outer band.
         // Their unknown/legacy calculation conditions are retained on the complete path.
         if ((autoWidths.Count > 0 || labelContributions.Count > 0) && layoutRequested) return false;
-        foreach (RoleInput role in autoWidths.Values) if (!RoleEnvironmentCurrent(role, ctx)) return false;
-        foreach (RoleInput role in labelContributions.Values) if (!RoleEnvironmentCurrent(role, ctx)) return false;
+        foreach (var pair in autoWidths)
+            if (!RoleEnvironmentCurrent(pair.Value, ctx) && !RoleCoveredByRegion(pair.Key, ctx)) return false;
+        foreach (var pair in labelContributions)
+            if (!RoleEnvironmentCurrent(pair.Value, ctx) && !RoleCoveredByRegion(pair.Key, ctx)) return false;
         foreach (PlacedEntry entry in lastEntries) if (ctx.Session.IsTripped(entry.Node)) return false;
         if (refreshInputs && widthSensitiveFreshDomain) return false;
 
@@ -272,6 +277,10 @@ internal sealed partial class UiLayoutEngine
                 StackRecipe recipe = pair.Value; stackRecipes[pair.Key] = recipe;
                 layoutScopes[recipe.Scope].Plans[recipe.Key] = recipe.Reuse;
             }
+            // A change to either local constraints or page placement revokes the published hit
+            // projection. An unchanged arrangement keeps the exact same owner generation.
+            if (changes.Count != 0 || staged.Count != 0 || invalidatedInputs.Count != 0 || layoutRequested)
+                contentLayers = null;
             lastEntries = next; publishedRects = nextRects; cachedSnapshot = result;
             cachedContentRevision = ctx.Session.ContentRevision;
             observationLayoutFrame = ctx.Session.Frame; observationLayoutAtUtc = DateTime.UtcNow;
@@ -304,13 +313,24 @@ internal sealed partial class UiLayoutEngine
         if (entry.ContainerKind != "Repeat" || !repeatStates.TryGetValue(entry.Id, out RepeatState? state)) return true;
         IReadOnlyList<string> keys = ReadItemKeys(ctx, entry.Node, state.ItemsKey);
         if (keys.Count != state.Rows.Count || !templates.TryGetValue(state.TemplateName, out UiElementSpec? template)) return false;
+        RepeatReaderProof? candidate = RepeatReaderProof.Capture(ctx.Bindings, keys, template);
+        bool reuse = candidate is RepeatReaderProof current && state.ReaderProof is RepeatReaderProof prior && prior.Matches(current);
         for (int i = 0; i < keys.Count; i++)
         {
             ItemRow row = state.Rows[i];
             if (!string.Equals(keys[i]?.Trim(), row.Key, StringComparison.Ordinal)) return false;
-            // 0.9 keeps its original reader verification; matching keys are not a credential.
-            UiDefinitionCompiler.VerifyReaderSubtree(scope, ctx.Bindings, row.Spec, entry.Node.Path + "/" + row.Spec.Id);
+            // Opaque readers/lists and changed registration owners keep the original interleaved validation.
+            if (!reuse) UiDefinitionCompiler.VerifyReaderSubtree(scope, ctx.Bindings, row.Spec, entry.Node.Path + "/" + row.Spec.Id);
         }
+        // If a kind changed while the callback-free key list was compared, establish a new
+        // validation before accepting the retained structure. Never publish a mixed-generation proof.
+        if (reuse && !candidate!.Value.IsCurrent)
+        {
+            candidate = RepeatReaderProof.Capture(ctx.Bindings, keys, template);
+            foreach (ItemRow row in state.Rows)
+                UiDefinitionCompiler.VerifyReaderSubtree(scope, ctx.Bindings, row.Spec, entry.Node.Path + "/" + row.Spec.Id);
+        }
+        state.ReaderProof = candidate is RepeatReaderProof proof && proof.IsCurrent ? proof : null;
         return true;
     }
 
@@ -344,7 +364,7 @@ internal sealed partial class UiLayoutEngine
         if (styleResolver != null && entry.StyleChain != null && entry.StyleChain.Count > 0)
             styleResolver.ThemeFor(entry.StyleChain, entry.Node.Path);
         UiTheme host = styleResolver?.Baseline ?? ctx.Theme;
-        UiFont fallback = UiWidgetRegistry.GetFallbackFont(ctx.Source, entry.Node.Kind);
+        UiFont fallback = entry.Node.FallbackFont(ctx.Source);
         if (!entry.Node.Properties.TryCurrentResolution(entry.Node, host, fallback, out UiTheme theme))
         { journal.Touch(entry.Node); theme = entry.Node.Properties.Apply(entry.Node, host, fallback); }
         return ctx.WithStyleChain(entry.StyleChain).WithTheme(theme).WithViewWidth(entry.MeasureWidth).WithNode(entry.Node);

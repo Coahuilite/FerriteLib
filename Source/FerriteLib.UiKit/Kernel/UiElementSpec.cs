@@ -37,6 +37,7 @@ public sealed class UiElementSpec
 
     // Ordered, nonempty source keys derived from this immutable declaration (duplicates matter).
     internal string[]? MeasureSourceKeys { get; set; }
+    internal volatile UiDefinitionCompiler.DirectChoicePlan? DirectReaderChoices;
     // Assigned only by actual Repeat materialization, never inferred from an ordinal or caption.
     internal string? RegionItemSource, RegionItemKey;
 

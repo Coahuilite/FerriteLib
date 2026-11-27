@@ -171,17 +171,15 @@ public sealed partial class UiSession : IDisposable
     // The owned hit stack: the last complete draw pass's paint order (bottom-to-top) plus the list the pass
     // in progress is building. Dispatch reads the published list, which is why a popup drawn after content
     // in pass N still wins the click in pass N+1 while no element has to know that popups exist.
-    private readonly List<UiHitLayer> hitLayers = new();
+    private List<UiHitLayer> hitLayers = new();
     private bool hitPassOpen;
     public int DefinitionRevision { get; internal set; }
     internal bool IsInputGeometryReliable { get; private set; } = true;
-    private readonly List<UiHitLayer> dispatchLayers = new();
-    private readonly List<UiPointerLayer> contentInputLayers = new();
-    internal void SetContentInputLayers(IEnumerable<UiPointerLayer> layers)
-    {
-        contentInputLayers.Clear();
-        contentInputLayers.AddRange(layers);
-    }
+    private List<UiHitLayer> dispatchLayers = new();
+    // The layout engine publishes complete, immutable (after publication) projections. Session
+    // borrows that exact generation; it does not copy or clear the owner's geometry for every event.
+    private IReadOnlyList<UiPointerLayer> contentInputLayers = Array.Empty<UiPointerLayer>();
+    internal void SetContentInputLayers(IReadOnlyList<UiPointerLayer> layers) => contentInputLayers = layers;
     private UiLayoutPoint currentWindowOrigin;
 
     // Recovery slots are keyed by the node that tripped, so two elements that print the same display
@@ -380,9 +378,10 @@ public sealed partial class UiSession : IDisposable
         captureOwnerDrawn = false;
 
         CurrentClip = hostViewport.Width > 0f && hostViewport.Height > 0f ? hostViewport : (UiLayoutRect?)null;
-        contentInputLayers.Clear();
-        dispatchLayers.Clear();
-        dispatchLayers.AddRange(hitLayers);
+        contentInputLayers = Array.Empty<UiPointerLayer>();
+        List<UiHitLayer> next = dispatchLayers;
+        dispatchLayers = hitLayers;
+        hitLayers = next;
         hitLayers.Clear();
     }
 
@@ -541,12 +540,14 @@ public sealed partial class UiSession : IDisposable
     internal void AbortHitPass()
     {
         InvalidatePointerRead();
-        contentInputLayers.Clear();
+        contentInputLayers = Array.Empty<UiPointerLayer>();
         if (!IsActive) return;
         if (hitPassOpen)
         {
-            hitLayers.Clear();
-            hitLayers.AddRange(dispatchLayers);
+            List<UiHitLayer> aborted = hitLayers;
+            hitLayers = dispatchLayers;
+            dispatchLayers = aborted;
+            dispatchLayers.Clear();
         }
         hitPassOpen = false;
         IsInputGeometryReliable = false;
@@ -1591,7 +1592,7 @@ internal UiControlState GetControlState(UiNodeId element, string stateKey)
         hitPassOpen = false;
         hitLayers.Clear();
         dispatchLayers.Clear();
-        contentInputLayers.Clear();
+        contentInputLayers = Array.Empty<UiPointerLayer>();
         currentWindowOrigin = default;
         scrollTargetElementId = null;
         arrangementJournal = null;

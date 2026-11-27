@@ -29,17 +29,18 @@ internal sealed partial class UiLayoutEngine
         internal UiTextFont Effective;
         internal UiMeasureInputs? Environment;
         internal bool DirectMetric;
-        internal bool Matches(UiWidgetContext ctx)
+        internal bool Matches(UiWidgetContext ctx, bool permitUnknownReceipts)
         {
+            if (Environment == null && !permitUnknownReceipts) return false;
             if (DirectMetric)
             {
                 UiMeasureInputs? current = Requested.Size.HasValue
                     ? (ctx.Metrics as IUiTextFontMetrics)?.CaptureEnvironment(Requested, Purpose)
                     : (ctx.Metrics as IUiTextMetricsEnvironment)?.CaptureEnvironment(Requested.Alias);
-                return Environment != null && Environment.Equals(current);
+                return Equals(Environment, current);
             }
             UiTextRun run = UiTextFonts.Resolve(ctx.Metrics, ctx.Session.CurrentExecution, Requested, Purpose);
-            return run.Font == Effective && Environment != null && Environment.Equals(run.CaptureEnvironment());
+            return run.Font == Effective && Equals(Environment, run.CaptureEnvironment());
         }
     }
     private sealed class RegionLeaf
@@ -54,10 +55,20 @@ internal sealed partial class UiLayoutEngine
         internal UiRegionDisplay? LastPaintDisplay;
         internal LayoutStamp Layout;
         internal long State, Retry;
-        internal long ReaderSchema;
+        internal long ReaderSchema, RegistryRevision;
         internal bool Failed;
         internal bool RecoveryPaintFailed;
         internal List<RegionFont> Fonts = new();
+        internal List<UiMetricReceipt> UnknownMeasurements = new();
+        // This derived view only examines the captured data. The original eligibility check in
+        // RegionCurrent decides whether the stock synchronous ruler may use it. Never propagate
+        // it to ancestor capture or another proof, and never query an optional ruler source here.
+        internal List<UiMetricReceipt>? CompactMeasurements;
+        internal bool MeasurementsComplete = true;
+        internal void SealMeasurements()
+        {
+            CompactMeasurements = MeasurementsComplete ? UiMetricReceipt.CompactValidation(UnknownMeasurements) : null;
+        }
         internal int Language, Properties, Colours, HostLayout, Definition, Constraints;
         internal readonly List<(UiNode Node, object Generation)> Ancestors = new();
         internal ITextMetrics Metrics = null!;
@@ -83,9 +94,33 @@ internal sealed partial class UiLayoutEngine
     {
         internal bool Complete = true;
         internal List<RegionFont> Fonts = new();
+        internal List<UiMetricReceipt> UnknownMeasurements = new();
+    }
+    // Bounded per region; refusing a long receipt leaves the normal complete path available.
+    private const int RegionReceiptCapacity = 4096;
+    private static bool AppendMeasurement(List<UiMetricReceipt> list, UiMetricReceipt value)
+    {
+        if (list.Count >= RegionReceiptCapacity) return false;
+        list.Add(value); return true;
+    }
+    private static bool AppendMeasurements(List<UiMetricReceipt> target, List<UiMetricReceipt> source)
+    {
+        if (source.Count > RegionReceiptCapacity - target.Count) return false;
+        target.AddRange(source); return true;
     }
     private static ITextMetrics RegionMetrics(UiWidgetContext ctx)
         => ctx.Metrics is UiTextMetricsCache cached ? cached.Source : ctx.Metrics;
+    private static bool CanValidateRegionReceipts(UiWidgetContext ctx)
+    {
+        IUiExecution? execution = ctx.Session.CurrentExecution;
+        if (execution is IUiExecutionOwner owner) execution = owner.NativeOwner;
+        // Require the real stock execution and ruler; opaque custom metrics retain their
+        // conservative contract. An explicitly transparent observer can name its real source.
+        if (!(execution is IUiRegionOnlyIsolatedPaint paint && paint.CanIsolatePaint)) return false;
+        ITextMetrics ruler = RegionMetrics(ctx);
+        if (ruler is IUiTextMetricsSource observer) ruler = observer.NativeTextMetricsSource;
+        return paint.CanValidateMetricReceipts(ruler);
+    }
     private UiRegionSnapshot? RegionPacket(UiRegionAttachment region, UiElementSpec spec)
     {
         UiRegionSnapshot? root = Regions?.Inputs(region);
@@ -125,7 +160,8 @@ internal sealed partial class UiLayoutEngine
             Translation = env.Translation, Properties = env.Theme.PropertyRevision, Colours = env.Theme.ColourRevision,
             HostLayout = env.Theme.LayoutRevision, Constraints = regionConstraintRevision, Definition = DefinitionRevision(env),
             Metrics = RegionMetrics(env), Execution = env.Session.CurrentExecution,
-            Bindings = env.Bindings, BindingOwner = UiBindings.OwnerOf(env.Bindings), ReaderSchema = UiBindings.OwnerOf(env.Bindings).RegionSchemaRevision };
+            Bindings = env.Bindings, BindingOwner = UiBindings.OwnerOf(env.Bindings), ReaderSchema = UiBindings.OwnerOf(env.Bindings).RegistrationRevision,
+            RegistryRevision = UiWidgetRegistry.RegistrationRevision };
         for (UiNode? parent = local.Node.Parent; parent != null; parent = parent.Parent)
             proof.Ancestors.Add((parent, parent.Properties.RegionInputGeneration));
         return proof;
@@ -148,9 +184,23 @@ internal sealed partial class UiLayoutEngine
             || proof.Properties != env.Theme.PropertyRevision || proof.Colours != env.Theme.ColourRevision || proof.HostLayout != env.Theme.LayoutRevision
             || proof.Constraints != regionConstraintRevision || !RegionAncestorsCurrent(proof, node) || proof.Definition != DefinitionRevision(env)
             || !ReferenceEquals(proof.Bindings, env.Bindings) || !ReferenceEquals(proof.BindingOwner, UiBindings.OwnerOf(env.Bindings))
-            || proof.ReaderSchema != proof.BindingOwner.RegionSchemaRevision
+            || proof.ReaderSchema != proof.BindingOwner.RegistrationRevision || proof.RegistryRevision != UiWidgetRegistry.RegistrationRevision
             || !ReferenceEquals(proof.Metrics, RegionMetrics(env)) || !ReferenceEquals(proof.Execution, env.Session.CurrentExecution)) return false;
-        foreach (RegionFont font in proof.Fonts) if (!font.Matches(env)) return false;
+        if (!proof.MeasurementsComplete) return false;
+        bool permitUnknownReceipts = CanValidateRegionReceipts(env);
+        foreach (RegionFont font in proof.Fonts) if (!font.Matches(env, permitUnknownReceipts)) return false;
+        // Null is still not a font/environment stamp. Ask the same actual ruler each recorded
+        // question before accepting immutable pure geometry; never reuse the old numeric result.
+        try
+        {
+            // The original validation loop remains contiguous: same real ruler, no author
+            // operation between questions. A null environment is still not a reuse stamp.
+            List<UiMetricReceipt> validation = permitUnknownReceipts && proof.CompactMeasurements != null
+                ? proof.CompactMeasurements : proof.UnknownMeasurements;
+            foreach (UiMetricReceipt receipt in validation)
+                if (!receipt.Matches(proof.Metrics)) return false;
+        }
+        catch (Exception error) when (UiObservationBoundary.IsOrdinary(error)) { return false; }
         return true;
     }
     private static void MergeFonts(List<RegionFont> target, List<RegionFont> incoming)
@@ -201,16 +251,30 @@ internal sealed partial class UiLayoutEngine
         UiWidgetContext env = regionEnvironment ?? ctx;
         if (regionLeaves.TryGetValue(ctx.Node.Id, out RegionLeaf? prior) && RegionCurrent(prior, env, spec, ctx.Node, packet)
             && prior.Layout.Matches(ctx))
-        { leaf = prior; if (prior.Failed) attachment!.Faulted = true; return true; }
+        {
+            leaf = prior; if (prior.Failed) attachment!.Faulted = true;
+            if (regionFrame != null) regionFrame.Complete &= AppendMeasurements(regionFrame.UnknownMeasurements, prior.UnknownMeasurements);
+            return true;
+        }
         leaf = RegionProof(ctx, spec, attachment!, packet); leaf.Participant = participant;
         leaf.LastPaintDisplay = prior?.LastPaintDisplay;
         var usedFonts = new List<RegionFont>();
         UiTextMetricsCache? metricCache = ctx.Metrics as UiTextMetricsCache;
         Action<UiTextFont, UiTextPurpose, UiMeasureInputs?>? previousReads = metricCache?.RegionEnvironmentRead;
+        Action<UiMetricReceipt>? previousMeasurements = metricCache?.RegionUnknownMeasurement;
+        var receipts = new List<UiMetricReceipt>();
+        bool capturedAll = metricCache != null;
+        if (metricCache != null) metricCache.RegionUnknownMeasurement = receipt =>
+        {
+            capturedAll &= AppendMeasurement(receipts, receipt);
+            previousMeasurements?.Invoke(receipt);
+        };
         if (metricCache != null) metricCache.RegionEnvironmentRead = (font, purpose, environment) =>
         {
             previousReads?.Invoke(font, purpose, environment);
-            foreach (RegionFont used in usedFonts) if (used.Requested == font && used.Purpose == purpose) return;
+            foreach (RegionFont used in usedFonts)
+                if (used.Requested == font && used.Purpose == purpose)
+                { if (!Equals(used.Environment, environment)) capturedAll = false; return; }
             usedFonts.Add(new RegionFont { Requested = font, Effective = font, Purpose = purpose, Environment = environment, DirectMetric = true });
         };
         try
@@ -238,7 +302,17 @@ internal sealed partial class UiLayoutEngine
             attachment.Report(UiRegionState.Failed, "build:" + ctx.ElementPath + ":" + error.Message, current: false);
             UiSessionGuard.RecordRegionFailure(ctx, widget, error);
         }
-        finally { if (metricCache != null) metricCache.RegionEnvironmentRead = previousReads; }
+        finally
+        {
+            if (metricCache != null)
+            {
+                metricCache.RegionEnvironmentRead = previousReads;
+                metricCache.RegionUnknownMeasurement = previousMeasurements;
+            }
+        }
+        leaf.UnknownMeasurements = receipts;
+        leaf.MeasurementsComplete = capturedAll;
+        leaf.SealMeasurements();
         leaf.State = ctx.Node.RegionRevision;
         leaf.Fonts = RegionFonts(ctx);
         MergeFonts(leaf.Fonts, usedFonts);
@@ -271,7 +345,11 @@ internal sealed partial class UiLayoutEngine
                 promoted.Alternate = previousBox?.TerminalCopy();
                 regionBoxes[node.Id] = cached = promoted;
             }
-            if (regionFrame != null) MergeFonts(regionFrame.Fonts, cached.Proof.Fonts);
+            if (regionFrame != null)
+            {
+                MergeFonts(regionFrame.Fonts, cached.Proof.Fonts);
+                regionFrame.Complete &= AppendMeasurements(regionFrame.UnknownMeasurements, cached.Proof.UnknownMeasurements);
+            }
             // Restore only retained topology/receipts. No Configure, source getter, context per child,
             // presentation demand, Build, label calculation or measurement occurs in this branch.
             foreach (PlacedEntry entry in cached.Box.Entries)
@@ -300,6 +378,21 @@ internal sealed partial class UiLayoutEngine
             && ReferenceEquals(ctx.Bindings, UiBindings.OwnerOf(ctx.Bindings)) };
         int diagnosticsBefore = layoutDiagnostics.Count;
         regionFrame = frame;
+        UiTextMetricsCache? metricCache = ctx.Metrics as UiTextMetricsCache;
+        Action<UiMetricReceipt>? previousMeasurements = metricCache?.RegionUnknownMeasurement;
+        Action<UiTextFont, UiTextPurpose, UiMeasureInputs?>? previousReads = metricCache?.RegionEnvironmentRead;
+        frame.Complete &= metricCache != null;
+        if (metricCache != null)
+        {
+            metricCache.RegionUnknownMeasurement = receipt => frame.Complete &= AppendMeasurement(frame.UnknownMeasurements, receipt);
+            metricCache.RegionEnvironmentRead = (font, purpose, environment) =>
+            {
+                foreach (RegionFont prior in frame.Fonts)
+                    if (prior.DirectMetric && prior.Requested == font && prior.Purpose == purpose)
+                    { if (!Equals(prior.Environment, environment)) frame.Complete = false; return; }
+                frame.Fonts.Add(new RegionFont { Requested = font, Effective = font, Purpose = purpose, Environment = environment, DirectMetric = true });
+            };
+        }
         try
         {
             MeasuredBox box = MeasureElementCore(ctx, spec, width, availableHeight, node, contentHeightReference);
@@ -307,12 +400,19 @@ internal sealed partial class UiLayoutEngine
             if (diagnosticsBefore != layoutDiagnostics.Count) frame.Complete = false;
             MergeFonts(frame.Fonts, RegionFonts(local));
             foreach (PlacedEntry entry in box.Entries)
-                if (entry.Region != null) { MergeFonts(frame.Fonts, entry.Region.Fonts); if (entry.Region.Failed) frame.Complete = false; }
-            foreach (RegionFont font in frame.Fonts) if (font.Environment == null) frame.Complete = false;
+                if (entry.Region != null)
+                {
+                    MergeFonts(frame.Fonts, entry.Region.Fonts);
+                    if (entry.Region.Failed || !entry.Region.MeasurementsComplete) frame.Complete = false;
+                }
+            if (!CanValidateRegionReceipts(env))
+                foreach (RegionFont font in frame.Fonts) if (font.Environment == null) frame.Complete = false;
             if (frame.Complete)
             {
                 RegionLeaf proof = RegionProof(local, spec, attachment!, packet);
                 proof.Fonts = frame.Fonts;
+                proof.UnknownMeasurements = frame.UnknownMeasurements;
+                proof.SealMeasurements();
                 // Containers also have an immutable prepared context, not just participant leaves.
                 // Native groups/qualification still execute with the current origin every event.
                 if (box.Entries.Count > 0 && box.Entries[0].IsContainer) box.Entries[0].Region = proof;
@@ -340,8 +440,17 @@ internal sealed partial class UiLayoutEngine
         }
         finally
         {
+            if (metricCache != null)
+            {
+                metricCache.RegionUnknownMeasurement = previousMeasurements;
+                metricCache.RegionEnvironmentRead = previousReads;
+            }
             regionFrame = parentFrame;
-            if (parentFrame != null) { parentFrame.Complete &= frame.Complete; MergeFonts(parentFrame.Fonts, frame.Fonts); }
+            if (parentFrame != null)
+            {
+                parentFrame.Complete &= frame.Complete && AppendMeasurements(parentFrame.UnknownMeasurements, frame.UnknownMeasurements);
+                MergeFonts(parentFrame.Fonts, frame.Fonts);
+            }
         }
     }
     private bool RegionRangeCurrent(PlacedEntry entry, UiWidgetContext env)
@@ -355,6 +464,9 @@ internal sealed partial class UiLayoutEngine
         }
         return current;
     }
+    private bool RoleCoveredByRegion(UiNodeId id, UiWidgetContext env)
+        => Regions != null && entryIndex.TryGetValue(id, out int index) && RegionAncestorCurrent(lastEntries[index], env);
+
     private bool RegionAncestorCurrent(PlacedEntry entry, UiWidgetContext env)
     {
         for (UiNode? node = entry.Node; node != null; node = node.Parent)

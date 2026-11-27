@@ -238,11 +238,12 @@ Existing Stable dependencies/signatures/defaults keep their tier and meaning. Th
 
 - `VerseUiDiagnosticLog` — optional adapter-owned native output; creation-first and existing-Host adoption,
   standalone callbacks and lifecycle are in [domain diagnostics](development/0.8/ui-diagnostics.md).
-- `UiDiagnosticLogOptions` — output detail policy only; never enables fit/timing/geometry or changes old callers.
+- `UiDiagnosticLogOptions` — output policy only; in 0.9, optional `ExpectedEditorPresetFallback` coalesces one explicitly accepted actual limitation ([0.9 diagnostic options](development/0.9/ui-diagnostics.md)); never enables fit/timing/geometry or changes old callers.
 
 - `UiTextFont` — resource alias plus optional logical GUI size, validated in1..96.
 - `UiTextPurpose` — label/editor capability and fallback discriminator.
 - `IUiTextFontMetrics` — optional numeric measurement and truthful environment capability.
+- `IUiTextMetricsSource` — optional transparent observation wrapper identifying the actual native ruler; not an environment stamp.
 - `IUiTextFontDrawing` — optional numeric label painting with explicit final colour.
 - `IUiTextFontEditing` — optional composed editor request, independent of legacy execution signatures.
 - `UiTextEdit` — legacy edit identity/data plus effective font and optional explicit glyph colour.

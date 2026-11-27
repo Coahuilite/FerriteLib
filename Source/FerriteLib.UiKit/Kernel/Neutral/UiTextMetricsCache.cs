@@ -2,7 +2,55 @@ using System;
 using System.Collections.Generic;
 namespace FerriteLib.UiKit.Kernel;
 
-// Host-owned cache; effective font and purpose are keys. A null environment never earns reuse.
+// A null environment never earns reuse of a measurement. Explicit pure regions may record
+// its actual question and answer and ask the real ruler again before reusing derived geometry.
+internal readonly struct UiMetricReceipt
+{
+    internal readonly UiTextFont Font;
+    internal readonly UiTextPurpose Purpose;
+    internal readonly string Text;
+    internal readonly float? WrapWidth;
+    internal readonly float Result;
+    internal UiMetricReceipt(UiTextFont font, UiTextPurpose purpose, string text, float? wrapWidth, float result)
+    { Font = font; Purpose = purpose; Text = text; WrapWidth = wrapWidth; Result = result; }
+    // Seal a validation-only view of one original receipt. Preserve the full captured sequence
+    // for parent proof merges and their original capacity/refusal semantics. First occurrence
+    // order is retained. Conflicting or non-finite observations must keep the original path.
+    internal static List<UiMetricReceipt>? CompactValidation(List<UiMetricReceipt> captured)
+    {
+        if (captured.Count < 2) return null;
+        var seen = new Dictionary<(UiTextFont Font, UiTextPurpose Purpose, string Text, float? Width), float>();
+        List<UiMetricReceipt>? compact = null;
+        for (int i = 0; i < captured.Count; i++)
+        {
+            UiMetricReceipt receipt = captured[i];
+            if (float.IsNaN(receipt.Result) || float.IsInfinity(receipt.Result)
+                || (receipt.WrapWidth.HasValue && (float.IsNaN(receipt.WrapWidth.Value) || float.IsInfinity(receipt.WrapWidth.Value))))
+                return null;
+            var key = (receipt.Font, receipt.Purpose, receipt.Text, receipt.WrapWidth);
+            if (seen.TryGetValue(key, out float prior))
+            {
+                if (prior != receipt.Result) return null;
+                if (compact == null) compact = captured.GetRange(0, i);
+                continue;
+            }
+            seen.Add(key, receipt.Result);
+            compact?.Add(receipt);
+        }
+        return compact;
+    }
+
+    internal bool Matches(ITextMetrics ruler)
+    {
+        if (float.IsNaN(Result) || float.IsInfinity(Result)) return false;
+        float current = WrapWidth.HasValue
+            ? Font.Size.HasValue ? ((IUiTextFontMetrics)ruler).MeasureText(Text, Font, WrapWidth.Value, Purpose) : ruler.MeasureText(Text, Font.Alias, WrapWidth.Value)
+            : Font.Size.HasValue ? ((IUiTextFontMetrics)ruler).MeasureWidth(Text, Font, Purpose) : ruler.MeasureWidth(Text, Font.Alias);
+        return current == Result;
+    }
+}
+
+// Host-owned cache; effective font and purpose are keys.
 internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironment, IUiTextFontMetrics
 {
     private sealed class FontCache
@@ -14,6 +62,7 @@ internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironme
     }
     internal ITextMetrics Source { get; }
     internal Action<UiTextFont, UiTextPurpose, UiMeasureInputs?>? RegionEnvironmentRead;
+    internal Action<UiMetricReceipt>? RegionUnknownMeasurement;
     private readonly Dictionary<(UiTextFont, UiTextPurpose), FontCache> fonts = new();
     private readonly HashSet<(UiTextFont, UiTextPurpose)> owned = new();
     internal UiTextMetricsCache(ITextMetrics source) { Source = source; }
@@ -62,6 +111,7 @@ internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironme
         if (cache != null && cache.Widths.TryGetValue(text,out float prior)) return prior;
         float result = font.Size.HasValue ? ((IUiTextFontMetrics)Source).MeasureWidth(text,font,purpose) : Source.MeasureWidth(text,font.Alias);
         if (cache != null) { cache = Writable((font,purpose),cache); cache.Widths[text]=result;cache.Entries++; }
+        else RegionUnknownMeasurement?.Invoke(new UiMetricReceipt(font, purpose, text, null, result));
         return result;
     }
     public float MeasureText(string text, UiTextFont font, float width, UiTextPurpose purpose)
@@ -75,6 +125,7 @@ internal sealed class UiTextMetricsCache : ITextMetrics, IUiTextMetricsEnvironme
             if(!cache.Heights.TryGetValue(text,out Dictionary<float,float>? values))cache.Heights.Add(text,values=new Dictionary<float,float>());
             values[width]=result;cache.Entries++;
         }
+        else RegionUnknownMeasurement?.Invoke(new UiMetricReceipt(font, purpose, text, width, result));
         return result;
     }
 }

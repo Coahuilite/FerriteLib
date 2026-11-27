@@ -91,7 +91,21 @@ public readonly struct UiStyleFallbackReport
         Attribute = attribute;
         Authored = authored;
         Resolved = resolved;
+        UnsupportedEditorPresetRequest = null;
     }
+
+    // Only the actual paired resolution can establish this condition. A public style report
+    // with coincidentally identical text remains an ordinary warning. No run/owner is retained.
+    internal UiStyleFallbackReport(string path, UiTextRun run)
+        : this(string.IsNullOrEmpty(path) ? "(unscoped)" : path, run.Purpose.ToString(), "FontSize",
+            run.Requested.ToString(), "effective " + run.Font + "; " + run.FallbackReason)
+    {
+        if (run.Purpose == UiTextPurpose.Editor && run.Requested.Size.HasValue
+            && run.FallbackReason != null && run.Font == new UiTextFont(run.Requested.Alias))
+            UnsupportedEditorPresetRequest = run.Requested;
+    }
+
+    internal UiTextFont? UnsupportedEditorPresetRequest { get; }
 
     /// <summary>Element path the declaration was found on, so the author knows where to fix it.</summary>
     public string ElementPath { get; }
@@ -388,7 +402,7 @@ public static class UiFitAudit
     }
 
     internal static void ReportFontFallback(string path, UiTextRun run)
-        => ReportStyleFallback(path, run.Purpose.ToString(), "FontSize", run.Requested.ToString(), "effective " + run.Font + "; " + run.FallbackReason);
+        => ReportStyleFallback(new UiStyleFallbackReport(path, run));
 
     /// <summary>
     /// Records one appearance fallback: an authored role value outside the vocabulary, resolved to the
@@ -398,18 +412,14 @@ public static class UiFitAudit
     /// <see cref="MaxReports"/> so a pathological page cannot grow this without limit.
     /// </summary>
     internal static void ReportStyleFallback(string elementPath, string kind, string attribute, string authored, string resolved)
+        => ReportStyleFallback(new UiStyleFallbackReport(string.IsNullOrEmpty(elementPath) ? "(unscoped)" : elementPath,
+            kind ?? "", attribute ?? "", authored ?? "", resolved ?? ""));
+
+    private static void ReportStyleFallback(UiStyleFallbackReport report)
     {
-        UiStyleFallbackReport report;
         string key;
         try
         {
-            report = new UiStyleFallbackReport(
-                string.IsNullOrEmpty(elementPath) ? "(unscoped)" : elementPath,
-                kind ?? "",
-                attribute ?? "",
-                authored ?? "",
-                resolved ?? "");
-
             lastStyleFallback = report.Diagnostic;
             key = report.ElementPath + "|" + report.Kind + "|" + report.Attribute + "|" + (report.Attribute == "FontSize" || report.Attribute == "TextColor" ? report.Resolved : report.Authored);
         }

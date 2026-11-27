@@ -3,18 +3,32 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 using Verse;
+#if FER_RW17
+using UnityStubs.Gui;
+#endif
 
 namespace FerriteLib.UiKit.Kernel;
 /// <summary>Explicit 1.6 execution owner. Native identities and supplier resources never enter the retained core.</summary>
 public sealed class VerseUiExecution : IUiExecution, IDisposable
-#if !FER_RW17
+#if FER_RW17
+    , IUiRegionOnlyIsolatedPaint
+#else
     , IUiIsolatedPaint
 #endif
 {
-#if !FER_RW17
-    // The built-in display path isolates the mutable label styles that Verse.Text.CurFontStyle
-    // changes. It deliberately does not own native focus, hot control, or editor styles.
-    bool IUiIsolatedPaint.CanIsolatePaint => Verse.Text.fontStyles.Length == 3
+#if FER_RW17
+    // Only the original region Paint promises it has no native operations or control names.
+    // Unknown backends and all legacy Draw continue their synchronous native path.
+    private int regionPaintDepth;
+    bool IUiRegionOnlyIsolatedPaint.CanValidateMetricReceipts(ITextMetrics ruler)
+        => ruler is VerseTextMetrics || ruler is VerseFerriteTextMetrics;
+#endif
+    // Isolate the mutable label styles; no native focus, hot control, or editor styles are owned.
+    bool IUiIsolatedPaint.CanIsolatePaint =>
+#if FER_RW17
+        GuiBackend.Current is RimWorldWaylith.Imgui.ImGuiGuiBackend &&
+#endif
+        Verse.Text.fontStyles.Length == 3
         && Verse.Text.fontStyles[0] != null && Verse.Text.fontStyles[1] != null && Verse.Text.fontStyles[2] != null;
 
     void IUiIsolatedPaint.IsolatePaint(Action paint)
@@ -22,8 +36,17 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
         var a = new LabelStyleState(Verse.Text.fontStyles[0]);
         var b = new LabelStyleState(Verse.Text.fontStyles[1]);
         var c = new LabelStyleState(Verse.Text.fontStyles[2]);
+#if FER_RW17
+        regionPaintDepth++;
+#endif
         try { paint(); }
-        finally { c.Restore(); b.Restore(); a.Restore(); }
+        finally
+        {
+#if FER_RW17
+            regionPaintDepth--;
+#endif
+            c.Restore(); b.Restore(); a.Restore();
+        }
     }
 
     private readonly struct LabelStyleState
@@ -36,7 +59,6 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
         { this.style = style; alignment = style.alignment; wrap = style.wordWrap; size = style.fontSize; }
         internal void Restore() { style.alignment = alignment; style.wordWrap = wrap; style.fontSize = size; }
     }
-#endif
     private readonly Dictionary<UiControlKey, int> controls = new();
     private UiFrame? frame;
     private UiControlKey? captureOwner;
@@ -261,6 +283,31 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
             Verse.Text.Anchor = (TextAnchor)(int)anchor;
             Verse.Text.WordWrap = wrap;
             GUI.color = Colour(colour);
+#if FER_RW17
+            // GUI.Label consumes a pending native control name on 1.7, even for a label.
+            // A new pure Paint must not do so. Use the stock label's public drawing backend
+            // with its actual style/padding/clipping and tint. The ordinary native Label below
+            // is untouched, so legal old authors retain control-name and focus ordering.
+            if (regionPaintDepth != 0)
+            {
+                IGuiBackend backend = GuiBackend.Current;
+                GUIStyle style = VerseFerriteTextMetrics.CurrentLabelStyle();
+                Rect position = Rect(rect);
+                bool clipped = style.clipping == TextClipping.Clip;
+                if (!clipped || position.width > 0f && position.height > 0f)
+                {
+                    Rect content = new(position.x + style.padding.left + style.contentOffset.x,
+                        position.y + style.padding.top + style.contentOffset.y,
+                        Math.Max(0f, position.width - style.padding.horizontal),
+                        Math.Max(0f, position.height - style.padding.vertical));
+                    Color tint = GUI.color * GUI.contentColor;
+                    if (!GUI.enabled) tint.a *= 0.5f;
+                    backend.DrawText(content, text, style.FontIndex, style.fontSize, style.fontStyle,
+                        style.alignment, style.wordWrap, tint, clipped ? position : default);
+                }
+                return;
+            }
+#endif
             Verse.Widgets.Label(Rect(rect), text);
         });
     }

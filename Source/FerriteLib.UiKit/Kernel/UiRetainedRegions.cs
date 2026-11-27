@@ -290,7 +290,8 @@ internal sealed class UiRegionSourceFailure : Exception
 
 internal static class UiRegionWork
 {
-    internal enum Kind { Capture, Build, Reuse, Schedule, Interactive, Unknown, Paint, Clipped }
+    internal enum Kind { Capture, Build, Reuse, Schedule, Interactive, Unknown, Paint, Clipped,
+        HitSegmentBuild, HitSegmentReuse, HitDynamicRead, HitTableBuild, HitTablePatch, HitTableReuse }
     internal static void Count(UiSession session, Kind kind)
     {
         if (session.IsBudgetMeasuring || !(UiDiagnosticHub.ActiveSubscription?.TimingEnabled == true || session.DiagnosticOutput?.DetailEnabled == true)) return;
@@ -305,6 +306,12 @@ internal static class UiRegionWork
             case Kind.Unknown: Increment(ref work.UnknownCalls); break;
             case Kind.Paint: Increment(ref work.PaintCalls); break;
             case Kind.Clipped: Increment(ref work.ClippedDisplays); break;
+            case Kind.HitSegmentBuild: Increment(ref work.HitSegmentBuilds); break;
+            case Kind.HitSegmentReuse: Increment(ref work.HitSegmentReuses); break;
+            case Kind.HitDynamicRead: Increment(ref work.HitDynamicReads); break;
+            case Kind.HitTableBuild: Increment(ref work.HitTableBuilds); break;
+            case Kind.HitTablePatch: Increment(ref work.HitTablePatches); break;
+            case Kind.HitTableReuse: Increment(ref work.HitTableReuses); break;
         }
     }
     private static void Increment(ref long value) { if (value < long.MaxValue) value++; }

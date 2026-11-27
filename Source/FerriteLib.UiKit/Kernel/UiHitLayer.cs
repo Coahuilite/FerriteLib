@@ -1,5 +1,23 @@
 
+using System;
+using System.Collections.Generic;
+
 namespace FerriteLib.UiKit.Kernel;
+
+// Mounted-node owner of an already projected, callback-free pointer segment. A display is
+// detached by the existing region contract; ordinary dynamic producers never use this proof.
+internal sealed class UiPointerProjection
+{
+    internal readonly object Source;
+    internal readonly UiLayoutRect Rect;
+    internal readonly UiLayoutRect? Clip;
+    internal readonly bool Eligible;
+    internal readonly UiPointerLayer[] Layers;
+    internal UiPointerProjection(object source, UiLayoutRect rect, UiLayoutRect? clip, bool eligible, UiPointerLayer[] layers)
+    { Source = source; Rect = rect; Clip = clip; Eligible = eligible; Layers = layers; }
+    internal bool Matches(object source, UiLayoutRect rect, UiLayoutRect? clip, bool eligible)
+        => ReferenceEquals(Source, source) && Rect.Equals(rect) && Nullable.Equals(Clip, clip) && Eligible == eligible;
+}
 
 /// <summary>
 /// One layer of the owned hit stack (0.4.0): the element whose paint covers <see cref="Rect"/> in Host

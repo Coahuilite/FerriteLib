@@ -11,6 +11,12 @@ namespace FerriteLib.UiKit.Kernel;
 public sealed class UiDiagnosticLogOptions
 {
     public bool DetailEnabled { get; set; }
+
+    /// <summary>
+    /// A single numeric Editor font whose fallback to the same alias preset is expected by this
+    /// author. Null retains the ordinary rolling warning budget. Only native output is coalesced.
+    /// </summary>
+    public UiTextFont? ExpectedEditorPresetFallback { get; set; }
 }
 
 /// <summary>
@@ -31,6 +37,11 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
     private int sessionId;
     private long windowStarted = Stopwatch.GetTimestamp();
     private bool detailEnabled, active = true, sinkFailed, publishing;
+    private UiTextFont? expectedEditorPresetFallback;
+    // Only legitimate numeric font descriptions can be admitted (3 aliases × 96 sizes).
+    // Remember first announcements across reconfiguration as well as across rolling windows.
+    private HashSet<UiTextFont>? announcedEditorFallbacks;
+    private long expectedEditorRepeated;
 
     /// <summary>Standalone output. Wire callbacks explicitly; no global fit attachment is changed.</summary>
     public VerseUiDiagnosticLog(string consumer, UiDiagnosticLogOptions? options = null)
@@ -89,7 +100,16 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
     }
 
     /// <summary>Copies policy. Does not clear facts, deduplication, budgets or any sampler request.</summary>
-    public void Configure(UiDiagnosticLogOptions? options) => detailEnabled = options?.DetailEnabled ?? false;
+    public void Configure(UiDiagnosticLogOptions? options)
+    {
+        UiTextFont? expected = options?.ExpectedEditorPresetFallback;
+        if (expected.HasValue && (!expected.Value.Size.HasValue ||
+            (expected.Value.Alias != UiFont.Tiny && expected.Value.Alias != UiFont.Small && expected.Value.Alias != UiFont.Medium)))
+            throw new ArgumentException("The expected Editor fallback must name a numeric font with a valid preset alias.", nameof(options));
+        detailEnabled = options?.DetailEnabled ?? false;
+        if (Nullable.Equals(expectedEditorPresetFallback, expected)) return;
+        expectedEditorPresetFallback = expected;
+    }
 
     public void OnOverflow(UiOverflowReport report) => UiDomainDiagnostics.Overflow(this, null, report);
     public void OnStyleFallback(UiStyleFallbackReport report) => UiDomainDiagnostics.Style(this, null, report);
@@ -115,6 +135,16 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
             long now = Stopwatch.GetTimestamp();
             if ((now - windowStarted) / (double)Stopwatch.Frequency >= WindowSeconds)
             { Summary("window"); Reset(now); }
+            // The accepted condition is one actual font limitation, not one warning per node.
+            // Its lifetime ledger is independent of the rolling budget: it cannot suppress a
+            // different request/reason at the same node or spend an ordinary warning slot.
+            if (expectedEditorPresetFallback is UiTextFont expected && IsExpectedEditorFallback(fact, expected))
+            {
+                announcedEditorFallbacks ??= new HashSet<UiTextFont>();
+                if (!announcedEditorFallbacks.Add(expected)) { expectedEditorRepeated++; return; }
+                WriteFact(fact, moment);
+                return;
+            }
             int level = (int)fact.Level;
             string key = Token(fact.Code) + "|" + Token(fact.Node) + "|" + Token(fact.Category);
             if (keys.Contains(key)) { repeated[level]++; return; }
@@ -133,13 +163,22 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
             }
             keys.Add(key);
             emitted[level]++;
-            string line = Header(fact.Level, fact.Code) + " node=" + Token(fact.Node) + " category=" + Token(fact.Category)
-                + " impact=" + Token(fact.Impact) + " next=" + Token(fact.Next);
-            if (detailEnabled) line += Details(fact, moment);
-            Write(fact.Level, line);
+            WriteFact(fact, moment);
         }
         catch (Exception error) when (UiObservationBoundary.IsOrdinary(error)) { OutputFailures++; sinkFailed = true; }
         finally { publishing = false; }
+    }
+
+    private static bool IsExpectedEditorFallback(UiDomainDiagnostic fact, UiTextFont expected)
+        => fact.Level == UiDiagnosticLevel.Warning && fact.Code == "fit.style-fallback"
+            && fact.Fallback is UiStyleFallbackReport report && report.UnsupportedEditorPresetRequest == expected;
+
+    private void WriteFact(UiDomainDiagnostic fact, UiDiagnosticMoment moment)
+    {
+        string line = Header(fact.Level, fact.Code) + " node=" + Token(fact.Node) + " category=" + Token(fact.Category)
+            + " impact=" + Token(fact.Impact) + " next=" + Token(fact.Next);
+        if (detailEnabled) line += Details(fact, moment);
+        Write(fact.Level, line);
     }
 
     private string Header(UiDiagnosticLevel level, string code) => "[FerriteLib.UIKIT] consumer=" + Consumer
@@ -197,7 +236,9 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
         long total = 0;
         for (int i = 0; i < 3; i++)
             if (repeated[i] != 0 || limited[i] != 0) { highest = (UiDiagnosticLevel)i; total += repeated[i] + limited[i]; }
-        if (total == 0 || sinkFailed) return;
+        bool includeExpected = reason == "close" && expectedEditorRepeated != 0;
+        if (total == 0 && !includeExpected || sinkFailed) return;
+        if (includeExpected && highest < UiDiagnosticLevel.Warning) highest = UiDiagnosticLevel.Warning;
         string line = Header(highest, "diagnostics.summary") + " boundary=" + reason;
         for (int i = 0; i < 3; i++)
         {
@@ -205,6 +246,8 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
             line += " " + level + "-repeated=" + repeated[i] + " " + level + "-limited=" + limited[i]
                 + " " + level + "-latest-unprinted=" + (latestLimited[i] ?? "none");
         }
+        if (includeExpected)
+            line += " expected-editor-preset-repeated=" + expectedEditorRepeated.ToString(CultureInfo.InvariantCulture);
         Write(highest, line);
     }
     private void Reset(long now)
@@ -226,6 +269,11 @@ public sealed class VerseUiDiagnosticLog : IDisposable, IUiDiagnosticOutput
         active = false;
         try { if (!publishing) Summary("close"); }
         catch (Exception error) when (UiObservationBoundary.IsOrdinary(error)) { OutputFailures++; }
-        finally { Reset(0); }
+        finally
+        {
+            Reset(0);
+            announcedEditorFallbacks?.Clear();
+            expectedEditorRepeated = 0;
+        }
     }
 }

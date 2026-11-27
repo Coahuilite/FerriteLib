@@ -84,6 +84,20 @@ native sink 普通失败只隔离出站，不重试业务或改变确定结果�
 - **THEN** 原失败先归原 owner，native 输出带可信 consumer／可用 session，未知上下文为 NotSampled
 - **AND** 创建失败仍抛原异常；关闭尝试完整清理并释放自身输出，Host 不 dispose 借用 execution
 
+### Requirement: FL09-EXPECTED-EDITOR-FALLBACK 显式接受一种实际编辑字号限制
+0.9 的 native diagnostic binding SHALL 允许作者声明一个精确 numeric Editor requested font；只在真实
+`fit.style-fallback` Warning 表明该请求因宿主不支持 Editor 数值字号而退回同别名 preset 时，按这一条件
+合并各节点的输出。只有真实 paired resolution 携带的类型化凭据可触发合并；没有此凭据的同文手工
+报告仍走原路径。默认 null 保持 FL08 的 rolling 合同。首次匹配的原告警 SHALL 输出；其后的匹配事实
+在该 binding lifetime 内只累计重复次数，在 Close／Dispose 的摘要中明确计数，不因60秒轮转打印更多
+此类告警或仅由该条件造成的分钟摘要。普通输出预算、其他字号／原因、Error 和原始事实 owner 不变；
+不改实际字号、编辑资格或订阅/legacy 事实。选项及采用见[0.9诊断指南](../../../../development/0.9/ui-diagnostics.md)。
+
+#### Scenario: 调整选项或重开
+- **WHEN** 同一 binding 重配相同条件，或切换后再次接受曾输出的条件
+- **THEN** 不重置其首次输出资格、累计计数或普通滚动预算；当期仅匹配当前声明的一个条件
+- **AND** null 撤销合并而不丢弃已有计数；结束旧 lifetime 后新 binding 独立
+
 ## 可选工具连接
 
 R9仍按本文独立纯读，原用途不增加Tools前提。可选语义操作、同源headless、作者prepare与原窗口cost的唯一规范已归入[开发工具连接](../../contracts/developer-tools/spec.md)；[连接指南](../../../../development/0.9/tools.md)保当前签名与用法。

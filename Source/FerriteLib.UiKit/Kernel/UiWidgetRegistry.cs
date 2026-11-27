@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace FerriteLib.UiKit.Kernel;
 /// <summary>One immutable kind declaration: factory, schema, labels, natural width and font have one owner.</summary>
@@ -44,6 +45,9 @@ public static class UiWidgetRegistry
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Dictionary<string, UiWidgetDefinition>> definitions = new(StringComparer.Ordinal);
     private static bool coreInitialized;
+    private static long registrationRevision;
+    // A local kind can replace a core fallback, including after a Repeat was materialized.
+    internal static long RegistrationRevision => Interlocked.Read(ref registrationRevision);
     public static void InitializeCore()
     {
         lock (Gate)
@@ -66,6 +70,7 @@ public static class UiWidgetRegistry
             if (scope.ContainsKey(definition.Kind))
                 throw new InvalidOperationException("Widget kind '" + definition.Kind + "' is already defined in scope '" + definition.Scope + "'.");
             scope.Add(definition.Kind, definition);
+            Interlocked.Increment(ref registrationRevision);
         }
     }
 
@@ -108,10 +113,17 @@ public static class UiWidgetRegistry
             return Find(scope, kind)?.NaturalBody;
     }
 
-    public static UiFont GetFallbackFont(string scope, string kind)
+    public static UiFont GetFallbackFont(string scope, string kind) => GetFallbackFont(scope, kind, out _);
+
+    // Publish the exact generation read with the resolved definition. A retained node can use
+    // this immutable result until the same registry owner publishes another registration.
+    internal static UiFont GetFallbackFont(string scope, string kind, out long revision)
     {
         lock (Gate)
+        {
+            revision = registrationRevision;
             return Find(scope, kind)?.FallbackFont ?? UiFont.Small;
+        }
     }
 
     internal static UiAppearanceResolver? GetAppearanceResolver(string scope, string kind)
@@ -170,6 +182,7 @@ public static class UiWidgetRegistry
         {
             definitions.Clear();
             coreInitialized = false;
+            Interlocked.Increment(ref registrationRevision);
         }
     }
 }

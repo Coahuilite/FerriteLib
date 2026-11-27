@@ -80,8 +80,8 @@ style 更新报告并保留 last-good，runtime 声明抛 ArgumentOutOfRangeExce
 新测量／绘制能力 SHALL 可选，不给旧实现者增加前提；不近似三档、不用 rich-text size 或绘后缩放。
 测量、绘制、Auto/SharedLabels、换行、自然行高、编辑／popup、fit、retained 和缓存一律使用
 生效字体；不支持用途时回到别名预设，按元素路径／原因去重报告请求值、生效值和用途。
-字体环境未知时仍撤销跨同步复用；未请求同步的原 idle-snapshot 条件对数值和旧路径一致保留，
-不将无数字视为可靠环境。新入口 SHALL 通过 public-unstable 组合提供，保留旧 Stable 签名、
+字体环境未知时仍撤销跨同步的**测量值**复用；未请求同步的原 idle-snapshot 条件对数值和旧路径一致保留，
+不将无数字视为可靠环境。显式纯区域只有在真实原生执行与实际原生尺规均可证、所有未知环境的有限测量问题（文本、用途、生效字体与约束）都被原样鲜问且结果相等时，才可按 FL09-REGION-UPDATE 复用其派生几何。此鲜问不是环境版本，普通或未知尺规仍走原鲜算；不得以活动语言、字体对象地址或延后更新的 atlas version 猜测完整字体资源代次。新入口 SHALL 通过 public-unstable 组合提供，保留旧 Stable 签名、
 implements、singleton、旧 override 与合法使用条件；不得借新能力重解释旧 drawing 的显式参数。
 标准 Window/Host、独立视觉及 Session/custom widget SHALL 有实际采用路线。
 原生 editor glyph SHALL 消费生效描述和最终状态色，不以 placeholder/retained label 代替。

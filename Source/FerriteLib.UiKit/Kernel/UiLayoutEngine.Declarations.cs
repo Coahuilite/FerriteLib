@@ -5,6 +5,40 @@ namespace FerriteLib.UiKit.Kernel;
 
 internal sealed partial class UiLayoutEngine
 {
+    // A materialized row's immutable declaration contains no live binding values. For the
+    // sealed registry, verifying its reader subtree reads registration metadata only. The proof
+    // follows this RepeatState's rows and is invalidated by either registration owner. It never
+    // certifies a getter result, item list membership, visibility, or current choice values.
+    private readonly struct RepeatReaderProof
+    {
+        private readonly UiBindings reader;
+        private readonly UiElementSpec template;
+        private readonly long readerRevision, widgetRevision;
+
+        private RepeatReaderProof(UiBindings reader, UiElementSpec template)
+        {
+            this.reader = reader; this.template = template;
+            readerRevision = reader.RegistrationRevision;
+            widgetRevision = UiWidgetRegistry.RegistrationRevision;
+        }
+
+        internal static RepeatReaderProof? Capture(IUiBindingAccess bindings, IReadOnlyList<string> keys, UiElementSpec template)
+        {
+            // The original verification is interleaved with key indexing. A user-defined list
+            // (even a read-only interface) can call arbitrary code from an indexer; don't move
+            // or omit the validation around those calls. Arrays and exact List<T> have no callbacks.
+            if (bindings is not UiBindings direct || keys is not string[] && keys.GetType() != typeof(List<string>)) return null;
+            return new RepeatReaderProof(direct, template);
+        }
+
+        internal bool Matches(RepeatReaderProof other)
+            => ReferenceEquals(reader, other.reader) && ReferenceEquals(template, other.template)
+                && readerRevision == other.readerRevision && widgetRevision == other.widgetRevision;
+
+        internal bool IsCurrent => readerRevision == reader.RegistrationRevision
+            && widgetRevision == UiWidgetRegistry.RegistrationRevision;
+    }
+
     // This is a declaration result, not a credential for reads, layout, input or presentation.
     // Specs/child lists are immutable. A hit checks their actual owner and root identity once;
     // it never walks descendant definitions to prove that the same definitions are unchanged.

@@ -137,8 +137,14 @@ public abstract class UiRegionDisplay
   原因、最后完整输入／布局／paint 的 pass 与截至已观察边界的有效性；未公告外部变化不能
   由纯状态查询自动发现。显式既有仪器启用时，追加有界计数：
   BoundaryCaptures、Builds、ReusedRegions、ScheduleReuses、InteractiveCalls、UnknownCalls、
-  PaintCalls、ClippedDisplays；未采样为 NotSampled，不把 PaintCalls 当 native/GPU/FPS。
+  PaintCalls、ClippedDisplays、HitSegmentBuilds、HitSegmentReuses、HitDynamicReads、
+  HitTableBuilds、HitTablePatches、HitTableReuses；未采样为 NotSampled，不把 PaintCalls 当 native/GPU/FPS。
+  命中段计数分别记录重投影和原投影实际复用；动态段计数为其鲜读路径，命中表计数区分重建、局部换页和保留原表。
   返回不含 live snapshot／node／source／callback。重试不重发操作，Dispose 幂等。
+
+## 尺规的可选透明观察
+
+`IUiTextMetricsSource.NativeTextMetricsSource` 是 0.9 public-unstable 的单层可选观察接缝。包装器必须在整个尺规使用期内直接返回真实且相同的底层尺规，所有 `ITextMetrics` 和可选字体／环境查询准确同步转发，只允许计数等观察，不改参数、返回值、能力或时序。1.7 仅当实际 stock 执行和实际封闭的原生尺规同时成立时，才允许显式纯区域在边界重新问其完整未知环境测量问题，结果相等则复用派生几何。测量鲜问仍通过外层包装器计入其原采样；未知或多层包装、未采用区域、普通 getter 和原有 null 环境均不获额外权限。无须旧作者实现此接口，既有 `IUiTextMetricsEnvironment` 的签名和 null 意义不变。
 
 ## 作者采用示例
 
