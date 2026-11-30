@@ -185,7 +185,74 @@ public static class UiFitAudit
     }
 
     /// <summary>Master switch. Off means the audit does not measure anything at all.</summary>
-    public static bool Enabled { get; set; }
+    public static bool Enabled
+    {
+        get => enabled;
+        set
+        {
+            if (enabled == value) return;
+            enabled = value;
+            // A late enable/disable is a new audit epoch: every keyed verdict retires, the first draw
+            // after the switch measures for real (ruling 8②: "后启保持实查").
+            compiledGeneration++;
+            compiledKeys = null;
+        }
+    }
+    private static bool enabled;
+
+    /// <summary>
+    /// FL09-WAVE2A ruling 8②: true only while the layout engine walks its compiled entries on a modern
+    /// pass. Inside that scope, a CheckText request whose COMPLETE draw parameters (element path, text,
+    /// rect, font alias/size, purpose, captured environment, colour, single-line flag) already produced a
+    /// verdict in this audit generation is answered from the keyed cache instead of re-measuring natively.
+    /// Every independent UiTextRun.Draw, popup, draft or legacy pass measures verbatim per request.
+    /// </summary>
+    internal static bool CompiledEntryScope;
+
+    private static Dictionary<CompiledTextKey, bool>? compiledKeys;
+    private static int compiledGeneration;
+    private const int MaxCompiledKeys = 4096;
+
+    /// <summary>Full-parameter key of one compiled-entry fit verdict. The environment token participates
+    /// by value equality; an uncapturable environment (1.7 live backend) is never cached (ruling 4).</summary>
+    private readonly struct CompiledTextKey : IEquatable<CompiledTextKey>
+    {
+        private readonly string path;
+        private readonly string text;
+        private readonly int widthBits, heightBits, size, purpose, colourBits;
+        private readonly int alias;
+        private readonly object environment;
+        private readonly bool singleLine;
+        private readonly int generation;
+        internal CompiledTextKey(string path, string text, UiLayoutRect rect, UiTextRun run, UiColour? colour, bool singleLine, object environment)
+        {
+            this.path = path; this.text = text;
+            widthBits = (int)rect.Width; heightBits = (int)rect.Height;
+            size = run.Font.Size ?? 0; purpose = (int)run.Purpose; alias = (int)run.Font.Alias;
+            colourBits = colour is UiColour c
+                ? ((int)(c.Red * 255) << 24 | (int)(c.Green * 255) << 16 | (int)(c.Blue * 255) << 8 | (int)(c.Alpha * 255))
+                : -1;
+            this.singleLine = singleLine; this.environment = environment; generation = compiledGeneration;
+        }
+        public bool Equals(CompiledTextKey other) =>
+            generation == other.generation && path == other.path && text == other.text
+            && widthBits == other.widthBits && heightBits == other.heightBits && size == other.size
+            && purpose == other.purpose && alias == other.alias && colourBits == other.colourBits
+            && singleLine == other.singleLine && this.environment.Equals(other.environment);
+        public override bool Equals(object? obj) => obj is CompiledTextKey other && Equals(other);
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = path.GetHashCode() * 397 ^ text.GetHashCode();
+                hash = hash * 397 + widthBits; hash = hash * 397 + heightBits;
+                hash = hash * 397 + size; hash = hash * 397 + purpose; hash = hash * 397 + (int)alias;
+                hash = hash * 397 + colourBits; hash = hash * 397 + (singleLine ? 1 : 0);
+                hash = hash * 397 + this.environment.GetHashCode(); hash = hash * 397 + generation;
+                return hash;
+            }
+        }
+    }
 
     /// <summary>True once the distinct-finding budget is spent; the audit then stops measuring.</summary>
     public static bool Saturated => Reported.Count >= MaxReports;
@@ -251,6 +318,9 @@ public static class UiFitAudit
         StyleFallbacks.Clear();
         lastStyleFallback = null;
         currentPath = string.Empty;
+        // FL09-WAVE2A: a reset is a new audit epoch; the first draw after it measures for real (ruling 8②).
+        compiledGeneration++;
+        compiledKeys = null;
         sink?.Reset();
         styleSink?.Reset();
     }
@@ -389,16 +459,47 @@ public static class UiFitAudit
         bool domainOutput = UiDomainDiagnostics.OwnsOutput(UiDiagnosticHub.ActiveOutput);
         ITextMetrics? ruler = subscription == null && !domainOutput ? metrics : UiDiagnosticHub.ActiveMetrics;
         if (ruler == null || subscription == null && Saturated) return;
+        // FL09-WAVE2A ruling 8② (compiled-entry reuse): inside the engine's modern compiled walk, a
+        // request whose full parameter set already produced a verdict this generation skips the native
+        // re-measure. A capturable environment token is required for the key; an uncapturable one (1.7
+        // live backend) always measures for real. Everything outside the walk measures per request.
+        CompiledTextKey key = default;
+        bool cacheable = false;
+        if (CompiledEntryScope)
+        {
+            object? environment = run.CaptureEnvironment();
+            if (environment != null)
+            {
+                cacheable = true;
+                key = new CompiledTextKey(currentPath, text, rect, run, colour, singleLine, environment);
+                if (compiledKeys != null && compiledKeys.ContainsKey(key)) return;
+            }
+        }
         UiTextRun measured = run.WithMetrics(ruler, UiDiagnosticHub.ActiveSession?.FontCapabilities);
         if (measured.Font != run.Font)
         {
             ReportStyleFallback(run.Path, run.Purpose.ToString(), "FontSize", run.Font.Size!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), "fit metrics do not support " + run.Purpose);
+            if (cacheable) RememberCompiled(key);
             return;
         }
         float needed = singleLine ? measured.MeasureWidth(text) : measured.MeasureText(text, rect.Width);
         float available = singleLine ? rect.Width : rect.Height;
         if (needed > available + Tolerance)
             Report(rect, text, run.Font.Alias, singleLine ? UiOverflowAxis.Width : UiOverflowAxis.Height, needed, available, subscription, run.Font, colour, run.Path);
+        if (cacheable) RememberCompiled(key);
+    }
+
+    private static void RememberCompiled(CompiledTextKey key)
+    {
+        Dictionary<CompiledTextKey, bool> cache = compiledKeys ??= new Dictionary<CompiledTextKey, bool>();
+        if (cache.Count >= MaxCompiledKeys)
+        {
+            // Bounded: at capacity the generation advances and the cache restarts, so a cached verdict
+            // can never outlive its proof window silently.
+            compiledGeneration++;
+            cache.Clear();
+        }
+        cache[key] = true;
     }
 
     internal static void ReportFontFallback(string path, UiTextRun run)

@@ -123,6 +123,11 @@ public readonly struct UiImage : IEquatable<UiImage>
 public readonly struct UiNativeEdit
 {
     public UiNativeEdit(UiControlKey control, UiLayoutRect rect, string text, UiFont font, bool multiline, bool writable, bool focus, bool composing)
+        : this(control, rect, text, font, multiline, writable, focus, composing, pointerActivation: false)
+    {
+    }
+
+    private UiNativeEdit(UiControlKey control, UiLayoutRect rect, string text, UiFont font, bool multiline, bool writable, bool focus, bool composing, bool pointerActivation)
     {
         Control = control;
         Rect = rect;
@@ -132,6 +137,7 @@ public readonly struct UiNativeEdit
         Writable = writable;
         Focus = focus;
         Composing = composing;
+        PointerActivation = pointerActivation;
     }
 
     public UiControlKey Control { get; }
@@ -142,6 +148,14 @@ public readonly struct UiNativeEdit
     public bool Writable { get; }
     public bool Focus { get; }
     public bool Composing { get; }
+    /// <summary>PATCH1 ruling-2 refinement: the focus request came from a genuine, unconsumed primary
+    /// `MouseDown` hitting this field this pass. The adapter then runs SetNextControlName + native
+    /// TextField/TextArea and lets the native editor claim keyboard control from the raw event itself -
+    /// NO pre-emptive GUI.FocusControl, so the native MouseDown handler keeps its Shift-selection anchor.
+    /// Programmatic focus (semantic operations, held edits) leaves this false and keeps the named
+    /// FocusControl path. Internal: the public stable constructor and surface are unchanged.</summary>
+    internal bool PointerActivation { get; }
+    internal UiNativeEdit WithPointerActivation() => new UiNativeEdit(Control, Rect, Text, Font, Multiline, Writable, Focus, Composing, pointerActivation: true);
 }
 
 public readonly struct UiNativeEditResult
@@ -188,3 +202,41 @@ public interface IUiDrawing
 }
 
 internal interface IUiExecutionOwner { IUiExecution NativeOwner { get; } }
+
+/// <summary>
+/// Optional execution side-contract (FL09-WAVE2A ruling 5, PATCH1 item 2): the backend keeps a STRICTLY
+/// CONSTANT per-pass native control-ID footprint of exactly two allocations: one capture-guard slot
+/// reserved at frame start, plus one editor slot - consumed by the real TextField/TextArea call when an
+/// active proxy drew this pass, or completed as a lightweight passive placeholder at frame end when none
+/// did (never both, never neither; the four-tap idle / first-press-activation / sustained / blur passes
+/// all count exactly 2). Kernels only enable the modern track on hosts whose execution declares this.
+/// </summary>
+internal interface IUiFixedNativeSlots
+{
+    /// <summary>Frame start: allocates the pass's capture-guard slot (exactly one native ID) and clears
+    /// the pass's editor-consumed flag. Returns the guard key shared by all modern-path FL captures.</summary>
+    UiControlKey ReserveCaptureGuardSlot();
+    /// <summary>Native editor call site: records that the pass's editor slot was consumed by the real
+    /// TextField/TextArea allocation, so frame end must not add a placeholder.</summary>
+    void NoteNativeEditorDrawn();
+    /// <summary>Frame end (before EndFrame and before any later native control in the same callback):
+    /// allocates the idle editor placeholder as the pass's second native ID unless the editor consumed it.</summary>
+    void CompleteFixedPassSlots();
+}
+
+/// <summary>
+/// Optional drawing side-contract (PATCH1 ruling-7 refinement): the backend can report the REAL text
+/// inner rect the native editor uses for a given outer field box (editor GUIStyle padding + content
+/// offset, horizontal AND vertical), so an inactive FL-painted shell places its caret text exactly
+/// where the native editor will place it on activation - no click-time jump. When a backend cannot
+/// answer, the shell falls back to the theme spacing inset and records one style-fallback note.
+/// </summary>
+internal interface IUiEditorTextInsets
+{
+    /// <summary>True when the backend can currently produce real editor-style insets FOR THE REQUESTED
+    /// style (multiline asks the area style, single-line the field style - PATCH2 item 3: a missing
+    /// multiline style must NOT silently answer "capable" and then hand back the untrimmed outer box).</summary>
+    bool HasEditorInsets(bool multiline);
+    /// <summary>Text inner rect for a field outer box (single-line vs multiline style).</summary>
+    UiLayoutRect EditorTextInner(UiLayoutRect outer, bool multiline);
+}

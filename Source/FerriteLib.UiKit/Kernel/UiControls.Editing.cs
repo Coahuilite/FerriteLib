@@ -130,10 +130,52 @@ public sealed partial class UiControls
         bool writable = ctx.Bindings.IsWritable(binding);
         bool available = !IsInputDisabled(node) && session.PointerInputAllowed && session.IsInputGeometryReliable;
         bool covered = IsCoveredByPopup(session) || ContentCoversEditor(rect, session, node, WindowPointer(ctx));
+        bool press = CanReceivePointerPress(rect, ctx) && IsPointerDown();
+        // PATCH3 item 3: the eligibility-gated request delegate is defined BEFORE the modern early-exit so
+        // the displaced-field settlement runs the SAME session.Interactions.Activate chain as DriveEditor
+        // (closure only costs anything when Confirm actually dispatches it).
         void Request(T candidate)
         {
             UiInteractionResult operation = session.Interactions.Activate(InteractionTarget(ctx, binding, "editor"), new UiInputEligibility(available, writable));
             UiInteractionRequests.Activation(InteractionTarget(ctx, binding, "editor"), operation, () => request(candidate));
+        }
+        if (session.ModernTrack && !ReferenceEquals(session.ActiveEditState, state))
+        {
+            // FL09-SINGLE-TEXT-PROXY (PATCH1 item 1.2: gated on the MODERN TRACK, not the closed domain,
+            // so ordinary-bound pages - the US sparse fields - get the 0-idle / 1-active single proxy
+            // with ZERO author boilerplate). A field that neither owns the proxy, nor carries a deferred
+            // settle request, nor was validly pressed this pass is never handed to the native editor at
+            // all; the funnel itself paints the pure FL shell with the effective Editor run and the real
+            // editor-style insets, inside the isolated paint outlet (rulings 1/2/7, PATCH1 items 6/7/8).
+            bool settling = state.CommitRequested || state.DiscardRequested;
+            // Ruling 1: an OS composition continues only for its existing owner; a global composition
+            // never activates an arbitrary box.
+            bool compositionBlocks = Input.Composing && session.ActiveEditState != null;
+            if (!settling && !(press && !compositionBlocks))
+            {
+                editor.Observe(model);
+                if (editor.Focused)
+                {
+                    bool hadFocus = editor.Focused, hadDraft = editor.HasDraft, hadModified = editor.Modified, hadValid = editor.Valid;
+                    // PATCH3 item 3 (audit landmine 2, "upward A<-B"): the proxy was taken this pass by an
+                    // earlier-drawn field after a primary press OUTSIDE this rect - that is exactly the
+                    // legacy IsFocusLost blur. Settle with the same ordinary-blur semantics through the
+                    // Request eligibility chain (Confirm(false) publishes a valid draft, keeps an invalid
+                    // one); mid-composition, defer to the native owner instead (no auto commit).
+                    if (!Input.Composing && IsFocusLost(rect, session))
+                    {
+                        if (writable) editor.Confirm(false, Request, readModel);
+                        else editor.Suspend();
+                    }
+                    else editor.Suspend();
+                    ReleaseEditFocus(state, session);
+                    if (ReferenceEquals(session.ActiveEditState, state)) session.NoteEditClosed(state);
+                    if (node.HasRegion && (hadFocus != editor.Focused || hadDraft != editor.HasDraft
+                        || hadModified != editor.Modified || hadValid != editor.Valid)) node.MarkDirty();
+                }
+                PaintPassiveShell(ctx, rect, editor.HasDraft ? editor.Draft : format(model), multiline);
+                return;
+            }
         }
 
         {
@@ -149,11 +191,12 @@ public sealed partial class UiControls
                 }
             if (colour.HasValue && Execution is not IUiTextFontEditing)
                 UiFitAudit.ReportStyleFallback(ctx.ElementPath, "Editor", "TextColor", "explicit colour", "host does not support Editor colour");
-            DriveEditor(rect, session, node, state, editor, model, available, covered, writable, CanReceivePointerPress(rect, ctx) && IsPointerDown(), live, multiline, text, colour, Request, readModel);
+            UiLayoutRect editorWindow = new UiLayoutRect(rect.X + ctx.WindowOrigin.X, rect.Y + ctx.WindowOrigin.Y, rect.Width, rect.Height);
+            DriveEditor(rect, editorWindow, session, node, state, editor, model, available, covered, writable, press, live, multiline, text, colour, Request, readModel, ctx, format);
         }
     }
 
-    private void DriveEditor<T>(UiLayoutRect rect, UiSession session, UiNode node, UiControlState state, UiEditSession<T> editor, T model, bool available, bool covered, bool writable, bool focus, bool live, bool multiline, UiTextRun textRun, UiColour? colour, Action<T> request, Func<T> readModel)
+    private void DriveEditor<T>(UiLayoutRect rect, UiLayoutRect editorWindow, UiSession session, UiNode node, UiControlState state, UiEditSession<T> editor, T model, bool available, bool covered, bool writable, bool focus, bool live, bool multiline, UiTextRun textRun, UiColour? colour, Action<T> request, Func<T> readModel, UiWidgetContext ctx, Func<T, string> format)
     {
         UiTextFont font = textRun.Font;
         state.EditorMultiline = multiline;
@@ -183,9 +226,49 @@ public sealed partial class UiControls
             }
 
             if (covered)
-                return;
+            {
+                // PATCH3 item 6 (audit landmine 5 / r3 "all shells vanished"): legacy keeps its verbatim
+                // early return. On the modern track an UNFOCUSED covered field paints its shell (a covered
+                // box must stay visible under an open popup - it never disappears with the hover yield),
+                // and a pointer-phase covered press must not leak through the popup into the field. A
+                // FOCUSED proxy on a non-pointer pass (Layout/Repaint/KeyDown) FALLS THROUGH to the native
+                // call so RW 1.7 DropFocusOfUndrawnField never silently drops the active focus or IME.
+                if (!session.ModernTrack) return;
+                bool pointerPhase = IsPointerDown() || IsPointerDragging() || IsPointerUp();
+                if (!editor.Focused || pointerPhase)
+                {
+                    PaintPassiveShell(ctx, rect, editor.HasDraft ? editor.Draft : format(model), multiline);
+                    return;
+                }
+            }
+            if (session.ModernTrack)
+            {
+                bool composingNow = Input.Composing;
+                if (!editor.Focused && !focus)
+                {
+                    // Deferred settle on the passive shell: reconcile an explicit commit without ever
+                    // touching the native control (the draft stays visible through the shell paint).
+                    if (state.CommitRequested && writable) editor.Confirm(true, request, readModel);
+                    state.CommitRequested = false;
+                    ReleaseEditFocus(state, session);
+                    return;
+                }
+                if (editor.Focused && !composingNow && !session.IntersectsEffectiveClip(editorWindow))
+                {
+                    // Ruling 3: scroll occlusion suspends the proxy and preserves the draft, the invalid
+                    // state and the conflict state - never an auto-blur commit. The shell repaints the
+                    // retained draft when the field scrolls back in.
+                    editor.Suspend();
+                    ReleaseEditFocus(state, session);
+                    state.CommitRequested = false;
+                    session.ActiveEditorWindowRect = null;
+                    return;
+                }
+            }
             if (focus)
                 editor.Focus();
+            if (session.ModernTrack && (editor.Focused || focus))
+                session.ActiveEditorWindowRect = editorWindow;
             bool composing = Input.Composing;
             bool confirm = editor.Focused && !composing && (state.CommitRequested || (IsEnterPressed() && (!multiline || Input.Control)));
             bool blur = editor.Focused && IsFocusLost(rect, session);
@@ -209,7 +292,20 @@ public sealed partial class UiControls
 
             if (!session.IsActive)
                 return;
+            // PATCH3 item 4 (audit landmine 3): once confirm/blur has ENDED this edit on a modern pass and
+            // no fresh press is activating it, this frame must not consume another native TextField -
+            // painting the shell instead keeps the strict 2/2/2/2 native footprint (one handoff frame then
+            // never costs A + B + guard).
+            if (session.ModernTrack && !focus && !editor.Focused && !composing)
+            {
+                PaintPassiveShell(ctx, rect, editor.HasDraft ? editor.Draft : format(model), multiline);
+                return;
+            }
             UiNativeEdit nativeRequest = new UiNativeEdit(controlName, rect, editor.Draft, font.Alias, multiline, writable, editor.Focused, composing);
+        // PATCH1 item 3: a modern first-press handoff activates through the raw MouseDown only; the
+        // adapter then skips its pre-emptive GUI.FocusControl so the native selection anchor survives.
+        if (session.ModernTrack && focus && !previousFocus)
+            nativeRequest = nativeRequest.WithPointerActivation();
             UiNativeEditResult native = Execution is IUiTextFontEditing sized
                 ? sized.Edit(new UiTextEdit(nativeRequest, font, colour)) : Execution.Edit(nativeRequest);
             UiColour? actualColour = Execution is IUiTextFontEditing ? colour : null;
@@ -261,5 +357,46 @@ public sealed partial class UiControls
         IUiExecution? execution=session.CurrentExecution;
         if (execution?.HasFocus(EditControlName(session, state))==true)
             execution.ReleaseFocus(EditControlName(session, state));
+    }
+
+    /// <summary>
+    /// PATCH1 items 6/7/8: the inactive field shell - background/border plus the current value or the
+    /// retained draft, drawn with the SAME effective Editor run and the REAL editor-style text insets
+    /// (padding + content offset, both axes; theme-spacing fallback records one style note), committed
+    /// through the isolated paint outlet so RW 1.7 answers with backend.DrawText and never with a
+    /// pending-name-consuming label path. Pure display: no bindings read, no input, no focus claim.
+    /// </summary>
+    internal void PaintPassiveShell(UiWidgetContext ctx, UiLayoutRect rect, string shown, bool multiline) // PATCH2: surfaced through UiEditShell for region Paint adopters
+    {
+        // PATCH3 item 5 (L4-1): pure display follows T3 - on Layout/MouseDown/ScrollWheel/KeyDown passes
+        // the shell contributes nothing, and drawing there would waste box/measure calls and pollute
+        // RecordPaint plus the fit audit outside the display phase.
+        if (Input.Phase != UiFramePhase.Repaint) return;
+        UiThemeDraw.Surface(Drawing, rect, ctx.Theme, ctx.Theme[UiPaletteRole.ControlSurface], ctx.Theme[UiPaletteRole.Border]);
+        UiTextRun text = UiTextFonts.For(ctx, purpose: UiTextPurpose.Editor);
+        // PATCH3 item 5: a disabled inactive box shows the SAME Disabled ink as the compatible track.
+        UiColour colour = ctx.Theme.Styles.Resolve(IsInputDisabled(ctx.Node) ? UiStatusTone.Disabled : UiStatusTone.Neutral).Text;
+        UiLayoutRect inner;
+        IUiExecution? native = Execution is IUiExecutionOwner owner ? owner.NativeOwner : Execution;
+        if (native is IUiEditorTextInsets insets && insets.HasEditorInsets(multiline))
+            inner = insets.EditorTextInner(rect, multiline);
+        else
+        {
+            float pad = ctx.Theme.Geometry.Spacing;
+            inner = new UiLayoutRect(rect.X + pad, rect.Y, Math.Max(1f, rect.Width - pad * 2f), rect.Height);
+            UiFitAudit.ReportStyleFallback(ctx.ElementPath, "Editor", "ShellInsets", "editor-style padding", "backend reports no editor insets; theme spacing used");
+        }
+        IsolatePaint(() => text.Draw(inner, shown, colour));
+        UiTextFonts.RecordPaint(ctx, UiTextPurpose.Editor, text.Font, colour, "proxy-shell");
+    }
+
+    /// <summary>Runs one pure display block inside the backend's label-style isolation when the modern
+    /// track is active and the backend can isolate; legacy and non-isolating backends run it verbatim.
+    /// Never wraps a branch containing a native editor call (rulings 7/8).</summary>
+    internal void IsolatePaint(Action paint)
+    {
+        IUiExecution? native = Execution is IUiExecutionOwner owner ? owner.NativeOwner : Execution;
+        if (session.ModernTrack && native is IUiIsolatedPaint isolated && isolated.CanIsolatePaint) isolated.IsolatePaint(paint);
+        else paint();
     }
 }

@@ -1147,3 +1147,41 @@ public static class Find
 {
     public static WindowStack WindowStack { get; set; } = new WindowStack();
 }
+
+/// <summary>
+/// The game's save/load mode enum. Only the named members exist: the harness never runs a real Scribe
+/// pass; this declaration is the metadata the FL adapter's VerseUiScribe looks up at Gate 15, mirroring
+/// the real enum's member set so a name typo stays visible.
+/// </summary>
+public enum LoadSaveMode
+{
+    Invalid,
+    LoadingVars,
+    LoadingReferences,
+    PostLoadInit,
+    Saving,
+    Inactive,
+}
+
+/// <summary>
+/// The game's static scribe context, stubbed with the one slot the adapter bridge reads: the current
+/// mode. The harness never saves or loads, so no other Scribe surface is declared (no second authority,
+/// no simulation of a pass the tests do not run).
+/// </summary>
+public static class Scribe
+{
+    public static LoadSaveMode mode = LoadSaveMode.Inactive;
+}
+
+/// <summary>
+/// The game's scalar value scribe, stubbed with the single generic Look shape the adapter bridge calls.
+/// The stub is inert: it neither records nor restores; a harness page that expects persistence would be
+/// asserting a simulation, and none exists here by design.
+/// </summary>
+public static class Scribe_Values
+{
+    public static void Look<T>(ref T val, string label, T defaultValue = default!, bool forceSave = false)
+    {
+        _ = val; _ = label; _ = defaultValue; _ = forceSave;
+    }
+}

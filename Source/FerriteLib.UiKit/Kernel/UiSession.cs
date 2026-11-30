@@ -226,6 +226,56 @@ public sealed partial class UiSession : IDisposable
     private UiNode? lastInteractionNode;
     private UiNode? cancelTargetNode;
     internal UiLayoutRect? CurrentClip { get; set; }
+
+    /// <summary>
+    /// FL09-WAVE2A modern single-track gate for this pass (set once by UiHost.DrawFrame; manual/split
+    /// paths keep it false so they retain the compatibility contract). False disables every modern
+    /// behavior: synchronization reuse already decided by the host, event-driven pointer track, fixed
+    /// capture guard, single-active editor proxy, flat-table viewport culling and the keyed fit audit.
+    /// </summary>
+    internal bool ModernClosedDomain { get; set; }
+    /// <summary>
+    /// PATCH1 item 1: the modern SINGLE-TRACK gate - opt-in, TieredEvents, isolating backend, fixed
+    /// native slots reserved. It does NOT require a closed binding domain; it gates the features that
+    /// are orthogonal to ordinary-getter adoption: the O(1) native footprint, the single active editor
+    /// proxy with the pure-paint inactive shell, viewport paint culling for reliable bounds, the
+    /// composition scroll clamp, the keyed fit audit and the region static-pass Operate skip. The
+    /// same-frame Repaint synchronization reuse (the `!repaint` bypass) also belongs here; cross-frame
+    /// reuse and the always-run external probe round stay on <see cref="ModernClosedDomain"/>.
+    /// </summary>
+    internal bool ModernTrack { get; set; }
+    /// <summary>The fixed capture-guard key reserved for this pass by the execution (null without one).</summary>
+    internal UiControlKey? ModernGuard { get; set; }
+    /// <summary>Window-space rect of the currently active native editor proxy; drives the composition
+    /// scroll guard and the scroll-out suspension. Cleared whenever the modern pass ends or edits close.</summary>
+    internal UiLayoutRect? ActiveEditorWindowRect { get; set; }
+    /// <summary>PATCH3 item 2: OUTERMOST `<Scroll>` viewport (window space) whose subtree contains the
+    /// active editor node, maintained once per modern draw pass. Ownership prevents freezing unrelated
+    /// sibling scrolls (audit L5-C) and gives the wheel-entry deferral its pointer test (L5-A).</summary>
+    internal UiLayoutRect? ActiveEditorScrollViewport { get; set; }
+
+    /// <summary>
+    /// True when this pass carries no pointer/keyboard work: only a Layout/Repaint/None phase, no primary
+    /// press began the pass, no live capture, no open popup, no active edit. The modern track skips
+    /// per-control Operate, region Operate and dynamic pointer production on such a pass (ruling 5).
+    /// </summary>
+    internal bool StaticPointerPass
+    {
+        get
+        {
+            UiFramePhase phase = Input.Phase;
+            return (phase == UiFramePhase.Layout || phase == UiFramePhase.Repaint || phase == UiFramePhase.None)
+                && !PassBeganWithPrimaryPress
+                && Interactions.CaptureOwner == null
+                && openPopupId == null
+                && activeEditState == null
+                && !HasPopupOptionCapture;
+        }
+    }
+
+    /// <summary>Effective-clip query for viewport culling and proxy visibility (window space).</summary>
+    internal bool IntersectsEffectiveClip(UiLayoutRect windowRect)
+        => !CurrentClip.HasValue || Intersects(windowRect, CurrentClip.Value);
     private UiLayoutRect hostViewport;
     private string? scrollTargetElementId;
     private string hoverClaim = "";
@@ -665,6 +715,8 @@ public sealed partial class UiSession : IDisposable
         if (state == null || !ReferenceEquals(state, activeEditState)) return;
         activeEditNode = null;
         activeEditState = null;
+        ActiveEditorWindowRect = null;
+        ActiveEditorScrollViewport = null;
     }
 
     /// <summary>

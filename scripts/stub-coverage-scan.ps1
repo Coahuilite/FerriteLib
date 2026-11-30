@@ -106,10 +106,27 @@ public sealed class FlStubCoverageProvider : ISignatureTypeProvider<string, obje
     public string GetTypeFromDefinition(MetadataReader r, TypeDefinitionHandle h, byte k) { return Kind(k) + TypeName(r, h); }
     public string GetTypeFromReference(MetadataReader r, TypeReferenceHandle h, byte k)
     {
-        TypeReference tr = r.GetTypeReference(h);
-        string n = r.GetString(tr.Name);
-        string ns = r.GetString(tr.Namespace);
-        return Kind(k) + (ns.Length == 0 ? n : ns + "." + n);
+        // A nested TypeReference resolves through its ResolutionScope chain; the decoded signature key
+        // must match the TypeDefinition form the stub index uses (Outer+Inner), the same walk as
+        // Get-ReferencedTypeKey below. Stopping at the innermost row decoded Verse.LoadedLanguage+
+        // KeyedReplacement as bare "KeyedReplacement" (Wave 1 ruling, fixed here).
+        var names = new System.Collections.Generic.List<string>();
+        string ns = "";
+        TypeReference current = r.GetTypeReference(h);
+        while (true)
+        {
+            names.Insert(0, r.GetString(current.Name));
+            string currentNamespace = r.GetString(current.Namespace);
+            if (currentNamespace.Length > 0) ns = currentNamespace;
+            EntityHandle scope = current.ResolutionScope;
+            if (scope.Kind == HandleKind.TypeReference)
+            {
+                current = r.GetTypeReference((TypeReferenceHandle)scope);
+                continue;
+            }
+            break;
+        }
+        return Kind(k) + (ns.Length == 0 ? "" : ns + ".") + string.Join("+", names);
     }
     public string GetTypeFromSpecification(MetadataReader r, object c, TypeSpecificationHandle h, byte k)
     {

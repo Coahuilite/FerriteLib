@@ -54,6 +54,9 @@ internal sealed partial class UiLayoutEngine
         internal UiRegionDisplay? Display;
         internal UiRegionDisplay? LastPaintDisplay;
         internal LayoutStamp Layout;
+        /// <summary>PATCH2: last pass's pointer coverage of this region node, so the hover->leave
+        /// transition still runs Operate once even though real windows never deliver MouseMove.</summary>
+        internal bool PointerOver;
         internal long State, Retry;
         internal long ReaderSchema, RegistryRevision;
         internal bool Failed;
@@ -500,7 +503,19 @@ internal sealed partial class UiLayoutEngine
             {
                 if (!failed && display != null)
                 {
-                    if (entry.Widget is not Widgets.WrappedTextWidget && entry.Widget is not Widgets.RuleWidget)
+                    // FL09-WAVE2A ruling 5 (track A) + PATCH2: a modern static pass skips the per-control
+                    // Operate ONLY while the pointer neither currently covers this region node nor left it
+                    // since the previous pass. Real RimWorld windows never set wantsMouseMove, so hover and
+                    // leave arrive as plain Layout/Repaint passes - without this guard the hovered widget's
+                    // regionHovered (and a consumer's row-help/option publication) would freeze or linger.
+                    // Effect: the untouched ~98% still skip; the one hovered entry and the one just-leave
+                    // transition run Operate, in the original order. Any real input pass runs verbatim.
+                    bool pointerOver = ctx.Controls.IsMouseOver(bounds, ctx);
+                    bool wasPointerOver = leaf.PointerOver;
+                    leaf.PointerOver = pointerOver;
+                    bool modernSkipOperate = ctx.Session.ModernTrack && ctx.Session.StaticPointerPass
+                        && !pointerOver && !wasPointerOver;
+                    if (!modernSkipOperate && entry.Widget is not Widgets.WrappedTextWidget && entry.Widget is not Widgets.RuleWidget)
                     {
                         UiRegionWork.Count(ctx.Session, UiRegionWork.Kind.Interactive);
                         participant.Operate(bounds, ctx, display);

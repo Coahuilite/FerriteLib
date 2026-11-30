@@ -242,6 +242,14 @@ Existing Stable dependencies/signatures/defaults keep their tier and meaning. Th
 
 - `UiImmutableChoices` — explicit immutable outer choice sequence (`UiImmutableChoices<T>`); freeze once and reuse in the region and binding capture paths, retaining typed values and label/help metadata. [Wave 1 contract](openspec/changes/fl09-axiomatic-wave1/specs/core/binding-reactivity/spec.md).
 
+- `UiStateStore` — FL09-WAVE2A one-line state entry over exactly one serially owned `UiReactiveRuntime` (`State`/`Computed`/`External` factories, built-in scalar equality, no hand-written notifications); explicit ownership only — no thread-global default, no implicit migration. [Wave 2A contract](openspec/changes/fl09-wave2a-modern-pipeline/specs/core/binding-reactivity/spec.md).
+- `UiState` — mutable tracked value (`UiState<T>`): automatic read-dependency tracking, explicit equality policy on write, quiet on equal values.
+- `UiComputed` — read-only lazy pure derivation (`UiComputed<T>`) with automatic dependency tracking and R1 pure-failure cache.
+- `UiExternalSnapshot` — read-only version-probed bridge (`UiExternalSnapshot<T>`) for sources that cannot notify: forward version or explicit invalidation re-captures; probe failures become pure failures, never a fabricated "unchanged".
+- `UiChoiceSummary` — FL09-CLOSED-DROPDOWN cheap closed-state summary (current caption/index/missing) of a choice source; sources without a cached representation fall back to the full read.
+- `UiEditShell` — PATCH2 static inactive-field shell painter (`PaintInactive`): the one shared display path (Editor-purpose run, real editor-style insets, isolated 1.7 paint outlet) so a consumer's region `Paint` shell and FL's funnel shell stay pixel-identical; pure display, no input, bindings or native editor. [Wave 2A contract](openspec/changes/fl09-wave2a-modern-pipeline/specs/core/interaction-editing/spec.md).
+- `VerseUiScribe` — adapter-layer scalar save bridge for `UiState<T>` (`Look`, explicit int/float/bool/string/enum forms): Saving reads only, LoadingVars publishes on the state's own runtime; the neutral core keeps no Scribe dependency.
+
 - `UiTextFont` — resource alias plus optional logical GUI size, validated in1..96.
 - `UiTextPurpose` — label/editor capability and fallback discriminator.
 - `IUiTextFontMetrics` — optional numeric measurement and truthful environment capability.
@@ -300,6 +308,7 @@ None. The former registrar, layout engine and default implementation classes are
 - `UiHost.Session` and `UiWindowHost.Session` remain advanced legacy adapter access. Stable surrounding windows use InputState, ElementProperties, Get/SetScrollPosition, SetInteractionScope, Invalidate, DrawFrame, Accept/Cancel and Close/Dispose.
 - `UiHost.Observe`, `.ObserveLiveHosts`, `.ObserveLiveHost` and their R9 result/budget dependencies are experimental. So are `UiDiagnosticSubscription.GeometryEnabled`, `.GeometryOverlay`, `.DumpGeometry` and `.TryGetGeometrySnapshot`; basic bounded diagnostic records/subscription/disposal are stable.
 - `UiControls.EditSemantic<T>` is the 0.9 public-unstable complete custom-editor operation, including original focus registration/release and invalidation; it does not require Tools. `UiControls.Trace` is advanced diagnostic instrumentation. `UiSession` supports only construction, `CreateContext`, `SetFrame`, `Controls`, `IsActive`, `Identity`, `Dispose` and the inherited IDisposable contract as stable. All other Session members remain advanced Host/runtime plumbing. No Session/Node tables are promoted.
+- FL09-WAVE2A: on otherwise-stable types, `UiBindings.State/Computed/Snapshot/Store`, `UiChoiceEndpoint.TrySummary/TryCount` and `UiHost.ExperimentalModernPipeline` are additive public-unstable members whose state-signal/summary dependencies stay in the Public-unstable tier; the frozen stable signature baseline is unchanged and a stable implementation never requires these members.
 
 Mutable dependency graphs, queues, caches, default private nodes, geometry staging and event-routing tables are internal. R9 returns detached bounded facts, never those tables or business write handles. Detailed budgets and sampled fields remain experimental while the read facility is delivered.
 

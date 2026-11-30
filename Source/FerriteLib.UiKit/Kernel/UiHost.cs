@@ -173,6 +173,17 @@ public sealed partial class UiHost : IDisposable
     public UiBindingPresentation? Presentation => reactivePresentation;
     public UiReactiveFault? LayoutFault { get; private set; }
     public bool DisplayRequired { get; private set; } = true;
+
+    /// <summary>
+    /// Public-unstable (FL09-WAVE2A): explicit opt-in switch for the modern single-track pipeline -
+    /// closed-domain synchronization reuse, event-driven pointer track, O(1) fixed native ID footprint,
+    /// single active editor proxy, flat-table viewport culling and keyed fit audit. A page only qualifies
+    /// when every active input is Tracked (no ordinary getter hole), TieredEvents is on, the backend
+    /// declares paint isolation and the execution declares the fixed slot footprint. Off by default:
+    /// every unadopted page keeps the pre-Wave-2A per-pass contract verbatim.
+    /// </summary>
+    public bool ExperimentalModernPipeline { get; set; }
+
     public void SetDisplayDemand(bool required)
     {
         if (SessionDisposed) return;
@@ -322,10 +333,26 @@ public sealed partial class UiHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Manual split-phase entry (FL08-SPLIT-PHASE). PATCH3: this public door always runs the
+    /// compatibility track - a manual caller owns no DrawFrame synchronization decision, so the modern
+    /// gates are fixed false and the frame-owned values come only from <see cref="DrawFrame"/>. The
+    /// design error registered in LESSONS (gate overwritten by a shared entry point) is closed by making
+    /// the mode frame-owned and explicitly passed to the private core, which restores the session flags
+    /// in its finally instead of leaking them across entries.
+    /// </summary>
     public void Draw(UiLayoutRect viewport, UiLayoutSnapshot snapshot)
+        => DrawCore(viewport, snapshot, false, false, null);
+
+    private void DrawCore(UiLayoutRect viewport, UiLayoutSnapshot snapshot, bool modernTrack, bool modernClosed, UiControlKey? modernGuard)
     {
         regions?.RequireIdle();
         RequireOutsideBudget();
+        // PATCH3: the modern gates are frame-owned input, written at entry and unconditionally restored
+        // in finally (no ambient survival into a later manual call, and never reset by the entry itself).
+        session.ModernTrack = modernTrack;
+        session.ModernClosedDomain = modernClosed;
+        session.ModernGuard = modernGuard;
         session.InvalidatePointerRead();
         RefreshBindingOwner();
         using IDisposable? inputs = reactivePresentation?.Enter();
@@ -366,6 +393,11 @@ public sealed partial class UiHost : IDisposable
         }
         finally
         {
+            // PATCH3: gates die with this draw call - the next pass receives them only from its own
+            // frame owner (DrawFrame), and manual entries always see the compatibility values.
+            session.ModernTrack = false;
+            session.ModernClosedDomain = false;
+            session.ModernGuard = null;
             budgetDrawDepth--;
             scope.Dispose();
             if (timing)
@@ -443,6 +475,8 @@ public sealed partial class UiHost : IDisposable
         session.SetFrame(frame, execution);
         bool repaint = frame.Phase == UiFramePhase.Repaint;
         bool frameStarted = false;
+        bool modernTrack = false, modernClosed = false;
+        IUiFixedNativeSlots? fixedSlots = null;
         try
         {
             if (!(frameStarted = TryBeginFrame())) return;
@@ -452,7 +486,28 @@ public sealed partial class UiHost : IDisposable
             var available = new UiLayoutPoint(viewport.Width, viewport.Height);
             if (!PreparePreview(available)) return;
             RefreshBindingOwner(allowPresentationEnrollment: true);
-            bool reuse = manifest.TieredEvents && cycleOpen && !repaint && cycleSnapshot != null && LayoutFault == null
+            // PATCH1 item 1 (audit P0-1) dual-domain gate. MODERN TRACK = explicit opt-in, TieredEvents,
+            // an isolating paint backend and a fixed-native-slot execution: NO presentation requirement and
+            // NO closed-binding-domain, because the proxy / O(1)-footprint / viewport-culling / keyed-audit /
+            // region static-skip slice is orthogonal to ordinary-getter adoption. Ordinary opted-in pages
+            // still sync once per frame (the first pass of each frame is a sync point); only the SAME-FRAME
+            // Repaint stops re-synchronizing. MODERN CLOSED DOMAIN additionally requires an enrolled
+            // presentation and a fully Tracked registry; it alone gates cross-frame reuse (cycle kept open
+            // through Repaint) and the always-run closed-domain external snapshot probe round.
+            modernTrack = ExperimentalModernPipeline && manifest.TieredEvents
+                && HasIsolatedPaintBackend(execution)
+                && ResolveFixedSlotExecution(execution) is IUiFixedNativeSlots;
+            fixedSlots = modernTrack ? ResolveFixedSlotExecution(execution) as IUiFixedNativeSlots : null;
+            session.ModernGuard = fixedSlots?.ReserveCaptureGuardSlot();
+            modernTrack = modernTrack && session.ModernGuard.HasValue;
+            modernClosed = modernTrack && reactivePresentation != null && bindingOwner.HasClosedModernDomain;
+            session.ModernTrack = modernTrack;
+            session.ModernClosedDomain = modernClosed;
+            // External source versions are probed independently before any skip decision: always for the
+            // closed domain, and for a track-only page whenever it registered snapshots, so a same-frame
+            // Repaint reuse can never fabricate "unchanged" over a moved version.
+            if (modernTrack && (modernClosed || bindingOwner.HasExternalSnapshots)) bindingOwner.ProbeExternalSources();
+            bool reuse = manifest.TieredEvents && cycleOpen && (modernTrack || !repaint) && cycleSnapshot != null && LayoutFault == null
                 && cycleViewport.Equals(viewport)
                 && cycleOperationRevision == bindingOwner.CompletedOperationRevision
                 && cycleDemandRevision == (reactivePresentation?.DemandRevision ?? 0)
@@ -469,7 +524,7 @@ public sealed partial class UiHost : IDisposable
                 if (!PreparePreview(available)) return;
                 snapshot = SynchronizeCycle(available, viewport);
             }
-            if (!SessionDisposed) Draw(viewport, snapshot);
+            if (!SessionDisposed) DrawCore(viewport, snapshot, modernTrack, modernClosed, session.ModernGuard);
         }
         catch (UiRegionSourceFailure) when (frameStarted)
         {
@@ -492,7 +547,7 @@ public sealed partial class UiHost : IDisposable
                 if (lastSuccessfulSnapshot != null)
                 {
                     if (regions?.HasAttachments == true) engine.DrawRegionRecovery(CreateContext(viewport.Width), viewport);
-                    else Draw(viewport, lastSuccessfulSnapshot);
+                    else DrawCore(viewport, lastSuccessfulSnapshot, false, false, null); // failure recovery keeps the compatibility track
                     if (!SessionDisposed) UiThemeDraw.FailureMarker(session.Drawing,viewport, theme, failure.Identity);
                 }
                 else UiThemeDraw.RecoveryBand(session.Drawing,viewport, theme, failure.Identity);
@@ -509,10 +564,31 @@ public sealed partial class UiHost : IDisposable
         }
         finally
         {
-            if (repaint) cycleOpen = false;
+            // PATCH3: an early return (session disposed, preview refusal, thrown pass) may skip DrawCore,
+            // so clear the pre-draw gate writes here too - the session only carries the modern flags
+            // inside a live frame owner, never between entries; DrawCore restores them for the walk.
+            session.ModernTrack = false;
+            session.ModernClosedDomain = false;
+            session.ModernGuard = null;
+            // PATCH1 item 2: frame-end completion of the fixed native footprint - exactly one call site,
+            // after the whole draw walk (content, popups, markers) and before EndFrame, covering every
+            // early return once the guard was reserved. Adds the passive editor placeholder only when no
+            // real native editor call consumed the pass slot, keeping every pass at exactly two IDs.
+            if (frameStarted && fixedSlots != null && !SessionDisposed) fixedSlots.CompleteFixedPassSlots();
+            if (repaint && !modernClosed) cycleOpen = false;
             if (frameStarted && !SessionDisposed) EndFrame();
         }
     }
+
+    private static bool HasIsolatedPaintBackend(IUiExecution execution)
+    {
+        // Same owner resolution the engine performs before consulting the isolation capability.
+        IUiExecution native = execution is IUiExecutionOwner owner ? owner.NativeOwner : execution;
+        return native is IUiIsolatedPaint isolated && isolated.CanIsolatePaint;
+    }
+
+    private static IUiExecution ResolveFixedSlotExecution(IUiExecution execution)
+        => execution is IUiExecutionOwner owner ? owner.NativeOwner : execution;
 
     private UiLayoutSnapshot SynchronizeCycle(UiLayoutPoint available, UiLayoutRect viewport)
     {

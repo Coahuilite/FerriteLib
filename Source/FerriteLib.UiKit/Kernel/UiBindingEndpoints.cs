@@ -39,6 +39,14 @@ public sealed class UiChoiceEndpoint
 
     public IReadOnlyList<UiChoice<object?>> Read() => bindings.ReadChoices(key);
     public IReadOnlyList<UiChoice<object?>> Prefix(int maximum, out int count) => bindings.ReadChoicePrefix(key, maximum, out count);
+
+    /// <summary>FL09-CLOSED-DROPDOWN: cheap closed-state summary of the current selection, or false when
+    /// no cached representation is available (the caller falls back to the full read, unchanged).</summary>
+    public bool TrySummary(object? current, IUiTranslation translation, out UiChoiceSummary summary)
+        => bindings.TryChoiceSummary(key, current, translation, out summary);
+
+    /// <summary>FL09-CLOSED-DROPDOWN: cheap presence count from the cached representation, or false.</summary>
+    public bool TryCount(out int count) => bindings.TryChoiceCount(key, out count);
 }
 
 public sealed partial class UiBindings
@@ -88,6 +96,26 @@ public sealed partial class UiBindings
         using IDisposable? pure = d.Tracked && !UsesPresentation ? Reactive.Pure() : null;
         object list = d.Tracked && UsesPresentation ? ReadOptions(key, d) : d.GetListBoxed();
         return d.ChoicePrefix(list, maximum, out count);
+    }
+
+    /// <summary>FL09-CLOSED-DROPDOWN: closed-state summary from the presentation-captured choice list.
+    /// False whenever no cached representation exists (legacy source, no presentation): the caller then
+    /// performs the original full read, verbatim.</summary>
+    internal bool TryChoiceSummary(string key, object? current, IUiTranslation translation, out UiChoiceSummary summary)
+    {
+        summary = default;
+        if (!options.TryGetValue(key, out OptionsDescriptor? d) || !d.Tracked || !UsesPresentation) return false;
+        object? captured = presentation!.PeekCaptured("options:" + key);
+        return captured != null && d.TrySummaryFromCaptured(captured, current, translation, out summary);
+    }
+
+    /// <summary>FL09-CLOSED-DROPDOWN: cheap presence/count from the cached representation, or false.</summary>
+    internal bool TryChoiceCount(string key, out int count)
+    {
+        count = 0;
+        if (!options.TryGetValue(key, out OptionsDescriptor? d) || !d.Tracked || !UsesPresentation) return false;
+        object? captured = presentation!.PeekCaptured("options:" + key);
+        return captured != null && d.TryCountFromCaptured(captured, out count);
     }
 
     public void BindChoices<T>(string key, Func<IReadOnlyList<UiChoice<T>>> get, UiInvalidation invalidates = UiInvalidation.Everything)
@@ -169,6 +197,29 @@ public sealed partial class UiBindings
             for (int i = 0; i < Math.Min(maximum, count); i++)
                 result.Add(source[i]);
             return result.AsReadOnly();
+        }
+
+        public override bool TryCountFromCaptured(object captured, out int count)
+        {
+            if (captured is IReadOnlyList<UiChoice<T>> list) { count = list.Count; return true; }
+            count = 0;
+            return false;
+        }
+
+        // Closed-state summary over an already-captured choice list: locate the current selection by value
+        // identity and translate ONLY its caption. No second full projection, no per-option translation.
+        public override bool TrySummaryFromCaptured(object captured, object? current, IUiTranslation translation, out UiChoiceSummary summary)
+        {
+            summary = default;
+            if (captured is not IReadOnlyList<UiChoice<T>> list) return false;
+            for (int i = 0; i < list.Count; i++)
+                if (Equals((object?)list[i].Value, current))
+                {
+                    summary = new UiChoiceSummary(UiChoiceSource.Label(list[i], translation), i, false);
+                    return true;
+                }
+            summary = new UiChoiceSummary("", -1, true);
+            return true;
         }
     }
 }

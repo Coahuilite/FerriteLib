@@ -227,6 +227,11 @@ internal static class FerriteLibApiTierTests
         if (type == "UiDiagnosticSubscription" && new[] { "GeometryEnabled", "GeometryOverlay", "DumpGeometry", "TryGetGeometrySnapshot" }.Contains(name)) return true;
         if (type == "UiDocumentService" && new[] { "AddProjectedLayout", "GetSnapshot", "Snapshots", "StatusRevision" }.Contains(name)) return true;
         if (type == "UiControls" && (name == "Trace" || name == "EditSemantic")) return true;
+        // FL09-WAVE2A additive public-unstable members on otherwise-stable types; their state-signal and
+        // choice-summary dependencies stay in the Public-unstable tier, the stable baseline is unchanged.
+        if (type == "UiBindings" && (name == "State" || name == "Computed" || name == "Snapshot" || name == "Store")) return true;
+        if (type == "UiChoiceEndpoint" && (name == "TrySummary" || name == "TryCount")) return true;
+        if (type == "UiHost" && name == "ExperimentalModernPipeline") return true;
         if (type == "VerseUiExecution" && name == "CurrentPhase") return true;
         if (type == "UiSession" && member is not ConstructorInfo && !new[] { "CreateContext", "SetFrame", "Controls", "IsActive", "Identity", "Dispose" }.Contains(name)) return true;
         return false;

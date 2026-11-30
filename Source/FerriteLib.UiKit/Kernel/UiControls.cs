@@ -15,12 +15,17 @@ public sealed partial class UiControls
     public UiControlKey GetControlId(string key)
     {
         session.RequireRegionOperation();
+        // FL09-WAVE2A ruling 5: on the modern track every FL capture shares the one fixed guard slot the
+        // host reserved this pass; no per-control native ID is allocated. Legacy paths are verbatim.
+        if (session.ModernTrack && session.ModernGuard is UiControlKey guard) return guard;
         var result = new UiControlKey(key);
         Execution.PrepareControl(result);
         return result;
     }
 
     private bool HasHotControl(UiControlKey key) => Execution.HasCapture(key);
+
+
     public bool Button(UiLayoutRect rect, UiWidgetContext ctx) => Activation(rect, ctx).Request;
     public bool CanReceivePointerPress(UiLayoutRect rect, UiWidgetContext ctx)
     {
@@ -105,6 +110,25 @@ public sealed partial class UiControls
             return;
         int rows = (int)Math.Round(notches * UiPopup.WheelRowsPerNotch, MidpointRounding.AwayFromZero);
         owner.ScrollPopupByRows(rows == 0 ? (notches > 0 ? 1 : -1) : rows);
+        ConsumePointerEvent();
+    }
+
+    /// <summary>
+    /// PATCH3 item 2 (ruling 3, audit L5-A): RW 1.7 applies a wheel notch inside GUI.EndScrollView into
+    /// _pendingScroll and BeginScrollViewImpl pushes the UNCLAMPED value before any host callback runs, so
+    /// no body-side clamp can anchor an active IME composition. The only honest pre-point is consuming the
+    /// notch before any scroll view sees it: on a modern pass, while a composition owns the active proxy,
+    /// the editor is still inside the effective clip, and the pointer lies in the outermost scroll viewport
+    /// containing that editor, the whole notch is deferred (popup wheel priority stays ahead; scrolls that
+    /// do not contain the editor never freeze).
+    /// </summary>
+    internal void TakeCompositionWheelIfAnchored(UiSession owner)
+    {
+        if (!owner.ModernTrack || !owner.PointerInputAllowed || !owner.IsInputGeometryReliable) return;
+        if (Input.Phase != UiFramePhase.ScrollWheel) return;
+        if (!Input.Composing || owner.ActiveEditState == null) return;
+        if (owner.ActiveEditorWindowRect is not UiLayoutRect editorRect || !owner.IntersectsEffectiveClip(editorRect)) return;
+        if (owner.ActiveEditorScrollViewport is not UiLayoutRect scrollViewport || !scrollViewport.Contains(Input.Pointer)) return;
         ConsumePointerEvent();
     }
 
