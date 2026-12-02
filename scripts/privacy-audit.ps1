@@ -324,6 +324,218 @@ try {
         }
         Write-Host "vector5 (scanner anonymity): checked $($anonTokens.Count) runtime-derived token(s), zero literals stored"
     }
+    # Expand only block-prefix tabs so removing list columns preserves the
+    # unused spaces of a split tab and leaves the Markdown content unchanged.
+    function Expand-BlockTabs([string]$Line) {
+        if (!$Line.Contains("`t")) { return $Line }
+        $prefix = [regex]::Match($Line, '^[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?').Value
+        $expanded = [Text.StringBuilder]::new()
+        foreach ($ch in $prefix.ToCharArray()) {
+            if ($ch -eq [char]9) { [void]$expanded.Append([char]' ', (4 - $expanded.Length % 4)) }
+            else { [void]$expanded.Append($ch) }
+        }
+        return $expanded.ToString() + $Line.Substring($prefix.Length)
+    }
+
+    # Scan prose paragraphs, preserving the length and kind of fence so sample
+    # destinations inside code blocks and matching inline code spans stay inert.
+    function Get-MarkdownProse([string]$Text) {
+        $lines = [Collections.Generic.List[string]]::new()
+        $fence = ''
+        $quoteDepth = $listIndent = 0
+        foreach ($raw in ($Text.Split([char]10) + @(''))) {
+            $line = Expand-BlockTabs $raw
+            $prefix = [regex]::Match($line, '^(?: {0,3}> ?)+').Value
+            $depth = $prefix.Split([char]'>').Length - 1
+            $line = $line.Substring($prefix.Length)
+            $inItem = !$line.Trim() -or $line.StartsWith(' ' * $listIndent)
+            if ($fence -and $depth -ge $quoteDepth -and $inItem) {
+                $content = $line.Substring([Math]::Min($line.Length, $listIndent))
+                $close = [regex]::Match($content, '^ {0,3}(`+|~+)[ \t]*$')
+                if ($depth -eq $quoteDepth -and $close.Groups[1].Value.StartsWith($fence)) { $fence = '' }
+                continue
+            }
+            $fence = ''
+            if (!$inItem -or $depth -ne $quoteDepth) { $listIndent = 0 }
+            $quoteDepth = $depth
+            $line = $line.Substring([Math]::Min($line.Length, $listIndent))
+            if (!$lines.Count -and $line.StartsWith('    ')) { continue }
+            $divider = $line -match '^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$'
+            if (!$divider -and $line -match '^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)') {
+                $listIndent += $Matches[0].Length; $line = $line.Substring($Matches[0].Length)
+            }
+            $marker = [regex]::Match($line, '^ {0,3}(`{3,}|~{3,})(.*)$')
+            $run = $marker.Groups[1].Value
+            $info = $marker.Groups[2].Value
+            if ($run -and !($run.StartsWith('`') -and $info.Contains('`'))) { $fence = $run }
+            if (!$fence -and $line.Trim()) { $lines.Add($line) }
+            if ($lines.Count -and ($fence -or $divider -or !$line.Trim() -or $line -match '^ {0,3}(?:#{1,6}(?:\s|$)|(?:=+|-+)[ \t]*$)')) {
+                ($lines -join "`n") -creplace '(?<![\\`])(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)', 'CODE'
+                $lines.Clear()
+            }
+        }
+    }
+
+    function Get-LinkDestination([string]$Tail, [bool]$Inline) {
+        $text = $Tail.TrimStart()
+        $angle = $text.StartsWith('<')
+        $start = [int]$angle
+        $depth = 0
+        for ($i = $start; $i -lt $text.Length; $i++) {
+            $c = $text[$i]
+            if ($c -eq '\' -and $i + 1 -lt $text.Length -and $text[$i + 1] -match '[!-/:-@\[-`{-~]') { $i++; continue }
+            if ($angle) {
+                if ($c -eq '>') { break }
+                if ($c -eq '<' -or $c -eq [char]10) { return }
+            } else {
+                if ([char]::IsWhiteSpace($c) -or ($c -eq ')' -and !$depth)) { break }
+                if ($c -eq '(') { $depth++ }
+                if ($c -eq ')') { $depth-- }
+            }
+        }
+        if ($depth -or ($angle -and $i -eq $text.Length)) { return }
+        $rest = $text.Substring($i + $start)
+        if ($Inline -and $rest -notmatch '^(?:\s+(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|\((?:\\.|[^)\\])*\)))?\s*\)') { return }
+        $text.Substring($start, $i - $start) -creplace '\\([!-/:-@\[-`{-~])', '$1'
+    }
+
+    function Get-PublicDocRules([string]$Name, [string]$Text) {
+        $rules = [Collections.Generic.HashSet[string]]::new()
+        $text = $Text -replace '\r\n?', "`n"
+        $header = [regex]::Match($text, '(?m)\A---[ \t]*\n([\s\S]*?)^---[ \t]*$')
+        $body = $header.Groups[1].Value
+        $firstKey = [regex]::Match($body, '(?m)^( *)(?![ \t#\n])[^\n]+?:(?=[ \t]|$)')
+        $indent = $firstKey.Groups[1].Value
+        $fields = if ($firstKey.Success) {
+            ($body.Split([char]10) | Where-Object { $_.StartsWith($indent) } | ForEach-Object { $_.Substring($indent.Length) }) -join "`n"
+        }
+        if ($fields -match '(?m)^["'']?document_type["'']?[ \t]*:[ \t]+["'']?(?:work_order|dispatch|worker_report|coordinator_summary)["'']?[ \t]*(?:#.*)?$' -and
+            $fields -match '(?m)^["'']?(?:work_order_id|attempt_id|writeScope)["'']?[ \t]*:([ \t]|$)') {
+            [void]$rules.Add('private exchange frontmatter: remove internal dispatch metadata')
+        }
+        foreach ($block in (Get-MarkdownProse $text)) {
+            $opens = [Collections.Generic.Stack[int]]::new()
+            foreach ($token in [regex]::Matches($block, '\\[!-/:-@\[-`{-~]|<(?i:file)://[^<>\x00-\x20]*>|\[|\]')) {
+                if ($token.Value[0] -eq '<') { [void]$rules.Add('file URI: use a repository link or public URL'); continue }
+                if ($token.Value -eq '[') { $opens.Push($token.Index); continue }
+                if ($token.Value -ne ']' -or !$opens.Count) { continue }
+                $start = $opens.Pop()
+                $end = $token.Index + 1
+                if ($end -ge $block.Length) { continue }
+                $inline = $block[$end] -eq '('
+                if (!$inline) {
+                    $lineStart = $block.LastIndexOf([char]10, $start) + 1
+                    if ($block[$end] -ne ':' -or $block.Substring($lineStart, $start - $lineStart) -notmatch '^ {0,3}$') { continue }
+                }
+                $target = Get-LinkDestination $block.Substring($end + 1) $inline
+                if (!$target) { continue }
+                if ($target.StartsWith('file://', [StringComparison]::OrdinalIgnoreCase)) {
+                    [void]$rules.Add('file URI: use a repository link or public URL')
+                    continue
+                }
+                if ($target -match '^(?:[a-z][a-z0-9+.-]*:|/|#|\?)') { continue }
+                $local = [regex]::Replace(($target -split '[?#]', 2)[0], '(?:%[0-9a-fA-F]{2})+', {
+                    param($run)
+                    $octets = [byte[]]::new($run.Length / 3)
+                    for ($i = 0; $i -lt $octets.Length; $i++) { $octets[$i] = [Convert]::ToByte($run.Value.Substring(3 * $i + 1, 2), 16) }
+                    [Text.Encoding]::UTF8.GetString($octets)
+                }).Replace('\', '/')
+                if ($local -match '[\x00-\x1f]') {
+                    [void]$rules.Add('invalid link target: remove control characters from the path')
+                    continue
+                }
+                $sourceDir = [IO.Path]::GetDirectoryName([IO.Path]::Combine($root, $Name))
+                $resolved = [IO.Path]::GetFullPath($local, $sourceDir)
+                $rel = [IO.Path]::GetRelativePath($root, $resolved)
+                if ($rel -eq '..' -or $rel.StartsWith('..' + [IO.Path]::DirectorySeparatorChar) -or [IO.Path]::IsPathRooted($rel)) {
+                    [void]$rules.Add('repo-escaping relative link: link inside the repository or use a public URL')
+                }
+            }
+        }
+        $rules
+    }
+
+    # Native text pipelines transcode stdout. Read Git metadata and blobs through
+    # the byte stream, using the same Markdown decoder as for working files.
+    function Read-DocGitBytes([string[]]$Arguments) {
+        $start = [Diagnostics.ProcessStartInfo]::new('git')
+        $start.WorkingDirectory = $root
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
+        $proc = [Diagnostics.Process]::Start($start)
+        $buffer = [IO.MemoryStream]::new()
+        try {
+            $errors = $proc.StandardError.ReadToEndAsync()
+            $proc.StandardOutput.BaseStream.CopyTo($buffer)
+            $proc.WaitForExit()
+            [void]$errors.GetAwaiter().GetResult()
+            if ($proc.ExitCode -ne 0) { throw "Cannot read public-doc input (git $($Arguments[0]), exit $($proc.ExitCode))." }
+            return ,$buffer.ToArray()
+        } finally {
+            $proc.Dispose()
+            $buffer.Dispose()
+        }
+    }
+
+    function Read-DocGit([string[]]$Arguments) {
+        [Text.Encoding]::UTF8.GetString((Read-DocGitBytes $Arguments))
+    }
+
+    function Read-WorkingDoc([string]$Name) {
+        $file = $root
+        foreach ($part in $Name.Split([char]'/')) {
+            $file = [IO.Path]::Combine($file, $part)
+            try { $attrs = [IO.File]::GetAttributes($file) }
+            catch [IO.FileNotFoundException] { return }
+            catch [IO.DirectoryNotFoundException] { return }
+            if ($attrs -band [IO.FileAttributes]::ReparsePoint) { return }
+        }
+        if (($attrs -band [IO.FileAttributes]::Device) -or !(Test-Path -LiteralPath $file -PathType Leaf)) { return }
+        if (!$IsWindows) {
+            # On Unix, FileAttributes alone does not distinguish a FIFO from a regular file.
+            $PSNativeCommandUseErrorActionPreference = $false
+            & test -f $file
+            if ($LASTEXITCODE -ne 0) { return }
+        }
+        return ,([IO.File]::ReadAllBytes($file))
+    }
+
+    function ConvertFrom-MarkdownBytes([byte[]]$Bytes) {
+        $offset = 0
+        $encoding = [Text.UTF8Encoding]::new($false, $true)
+        if ($Bytes.Length -ge 2 -and (($Bytes[0] -eq 255 -and $Bytes[1] -eq 254) -or ($Bytes[0] -eq 254 -and $Bytes[1] -eq 255))) {
+            $encoding = [Text.UnicodeEncoding]::new(($Bytes[0] -eq 254), $false, $true)
+            $offset = 2
+        } elseif ($Bytes.Length -ge 3 -and $Bytes[0] -eq 239 -and $Bytes[1] -eq 187 -and $Bytes[2] -eq 191) {
+            $offset = 3
+        }
+        $text = $encoding.GetString($Bytes, $offset, $Bytes.Length - $offset)
+        if ($text -match '[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]') { throw 'Binary Markdown' }
+        return $text
+    }
+
+    function Test-DocFile([string]$Name, [string]$Blob, [string]$Revision) {
+        if ($Name -notmatch '\.md$' -or $Name -match '^dist[\\/]') { return }
+        $label = if ($Revision) { $Revision + ':' + $Name } else { $Name }
+        try {
+            if ($Blob) { $bytes = Read-DocGitBytes @('cat-file', 'blob', $Blob) }
+            else { $bytes = Read-WorkingDoc $Name }
+            if ($null -eq $bytes) { return }
+            $content = ConvertFrom-MarkdownBytes $bytes
+        } catch {
+            Add-Failure "public-doc ${label}: encoding: unreadable or binary Markdown; use UTF-8 or BOM-marked UTF-16" ''
+            return
+        }
+        foreach ($rule in (Get-PublicDocRules $Name $content)) { Add-Failure "public-doc ${label}: $rule" '' }
+    }
+
+    foreach ($name in (Read-DocGit @('ls-files', '-z')).Split([char]0)) {
+        Test-DocFile $name '' ''
+    }
+
     # ---- -PrePush：推送前机械自检 ----
     if ($PrePush) {
         $status = (Invoke-Git @('status', '--porcelain', '--untracked-files=normal')).Lines
@@ -338,6 +550,16 @@ try {
 
         $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
         if ($upstream.ExitCode -eq 0 -and $upstream.Lines.Count -gt 0) {
+            $range = $upstream.Lines[0] + '..HEAD'
+            foreach ($rev in ((Read-DocGit @('rev-list', $range)) -split '\n')) {
+                if (!$rev) { continue }
+                $raw = (Read-DocGit @('diff-tree', '--root', '-m', '-r', '--no-renames', '--diff-filter=AMT',
+                    '--no-commit-id', '--raw', '--no-abbrev', '-z', $rev)).Split([char]0)
+                for ($i = 0; $i -lt $raw.Length - 1; $i += 2) {
+                    $meta = $raw[$i].Split([char]' ')
+                    if ($meta[1] -in '100644', '100755') { Test-DocFile $raw[$i + 1] $meta[3] $rev }
+                }
+            }
             $ahead = (Invoke-Git @('log', '--oneline', ($upstream.Lines[0] + '..HEAD'))).Lines
             Write-Host "pre-push: commits ahead of $($upstream.Lines[0]): $($ahead.Count)"
             foreach ($line in $ahead) { Write-Host "  $line" }
