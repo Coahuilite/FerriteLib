@@ -138,17 +138,6 @@ InformationalVersion的源码身份不是兼容轴。闭合包为 About/About.xm
 - **THEN** 本编辑器仍按其显式合法 context 工作
 - **AND** 不要求把全部窗口、业务或原生调用迁入 FL 才获得该能力保证
 
-## FL09已采用目标的范围
-
-[基础能力change](../../../changes/fl09-basic-ui-capabilities/proposal.md)持显式新双轴、有限画布和后续输入／详情／可访问目标，
-均未实施；一般能力不等于新specialized kind。现有inline详情可组合，游戏InfoCard／运行期Def接线仍归consumer/game adapter。
-shader不属基础补齐；通用仿射、变换内原生编辑／caret、完整modal／K1与OS桥不因本次文档而成为当前可用承诺。
-旧合法入口／兼容、单载体及各目标边界不变；当前1.7目标仍沿[DEV-06/07](../../contracts/developer-tools/spec.md)，不跟改保留0.8／1.6合同。
-
-## 0.9 区域保留：已采用的显式新能力
-
-本节仅约束主动采用的新能力；其余原条件保持。新增闭包为 Public-unstable；接口及执行源码已提供，实际支持与验证状态以实现账为准。
-
 ### Requirement: FL09-REGION-AUTHOR 新能力主动选择，旧语义不退休
 公开作者 SHALL 可在普通／embedded Host 上选择单个已声明区域、明确表示读取 map，
 并为现有自定义 kind 实现公开 participant，不依赖 internal、Tools、Catalog、模型基类或整页 reactive。
@@ -169,3 +158,16 @@ XML／程序定义继续共用原声明；新增附件不重解释 Schema 2／3�
 - **WHEN** 采用记录明确等级和依赖闭包
 - **THEN** 后续源码／文档据其实现并提供真实迁移，旧 Stable 入口持续合法
 - **AND** 采用文本与性能目标本身不宣告API已可用或native已通过
+
+## FL09已采用目标的范围
+
+[基础能力change](../../../changes/fl09-basic-ui-capabilities/proposal.md)持显式新双轴、有限画布和后续输入／详情／可访问目标，
+均未实施；一般能力不等于新specialized kind。现有inline详情可组合，游戏InfoCard／运行期Def接线仍归consumer/game adapter。
+shader不属基础补齐；通用仿射、变换内原生编辑／caret、完整modal／K1与OS桥不因本次文档而成为当前可用承诺。
+旧合法入口／兼容、单载体及各目标边界不变；当前1.7目标仍沿[DEV-06/07](../../contracts/developer-tools/spec.md)，不跟改保留0.8／1.6合同。
+
+## 0.9 区域保留：已采用的显式新能力
+
+本节仅约束主动采用的新能力；其余原条件保持。新增闭包为 Public-unstable；接口及执行源码已提供，实际支持与验证状态以实现账为准。
+
+对应条文见上文 FL09-REGION-AUTHOR；实现与验证状态仍按实现账记录。

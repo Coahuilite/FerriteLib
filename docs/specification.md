@@ -5,7 +5,7 @@
 `0.9.x` 的现行合同分别覆盖 RimWorld **1.6／net472** 和 **1.7／net10.0**。保留 1.6 默认编译入口；1.7 使用明确选定的原生引用，不从版本标签补推实际可用性。新原生开发面向当前 1.7 命名空间与 API，不锁小构建号；`0.8.x` 独立保留。
 
 - **安装和出包：** [FL08-CARRIER](openspec/specs/policies/public-authoring/spec.md#requirement-fl08-carrier-单载体与版本轴明确)是现行单载体、目标选择和版本语义的唯一正文。[双目标变更](openspec/changes/fl09-dual-target-carriers/proposal.md)保留 2026-11-14 的采用与实施入口。构建、归档、实际载入及原生操作各自取证；任一目标的结果不代签另一目标。
-- **内嵌候选：** [先选举再绑定](openspec/changes/fl09-embedded-carrier-election/proposal.md)已暂停：作者主 DLL 留在 `Assemblies/`，直接引用的 C# 模组继续采用独立前置。原生延迟试验不改变现行安装、公开程序集身份或纯 XML 页面用法。
+- **内嵌路线（候选）：** [显式受管宿主准入](openspec/changes/fl09-managed-uikit-admission/proposal.md)单独评审：仅一份合格嵌入时拟校验后直接使用，多个有效提供者才选出唯一公共运行时。[透明选举](openspec/changes/fl09-embedded-carrier-election/proposal.md)仍暂停。嵌入尚未发布；普通 C# 直引继续使用独立前置，纯 XML 作者不增加启动要求。
 
 ## 已采用的执行与工具接缝
 
@@ -93,7 +93,7 @@ Structure／Layout／Semantics／Appearance 是四项平行职责，不是新建
   [实现与开放项](openspec/implementation.md) → [手工变更方法](openspec/README.md)。
 - **窗口和实际 fit：** [窗口指南](consumers/rimworld-window-layout.md)；应用 breakpoint、筛选／分页和可读尺寸不变成 FL 默认。
 - **接包与支持：** [0.9连接／目标指南](development/0.9/tools.md) → [构建／诊断](build-and-debug.md)。
-  [0.8消费指南](consumers/consume-from-0.8.0-dev.md)与[0.8发布说明](release-notes/v0.8.0-rc2.md)保维护线身份，不是0.9安装或发布入口。
+  [0.8消费指南](consumers/consume-from-0.8.0-dev.md)与[0.8发布说明](release-notes/v0.8.0-rc2.md)已转为稳定不再维护且无正式 release，不是0.9安装或发布入口。
 
 被替代正文保内容位于`git show e320e25:docs/archive/specs-before-20261029/INDEX.md`，不是另一套 current。
 仍有阅读价值的 counter 导读、真实接入证据和旧版本记录保原身份；旧人验不签当前新行为。
