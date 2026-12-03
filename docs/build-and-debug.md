@@ -20,19 +20,21 @@ carrier loaded per game. This does not replace the old 0.8 maintenance acceptanc
 | Task | Node entry | Retained PowerShell 7 entry |
 | --- | --- | --- |
 | Verify the local checkout | `node scripts/verify-local.mjs --evidence-footer` | `pwsh -NoProfile -File scripts/verify-local.ps1 -EvidenceFooter` |
-| Check before pushing | `node scripts/privacy-audit.mjs --full-history` | `pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory` |
+| Check before pushing | `node scripts/privacy-audit.mjs --full-history` | `pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory` (requires Node) |
 | Build and stage Dev | `node scripts/pack-dev.mjs` | `pwsh -NoProfile -File scripts/pack-dev.ps1` |
 | Refresh the fixed compatibility DLL | `node scripts/export-carrier.mjs` | `pwsh -NoProfile -File scripts/export-carrier.ps1` |
 
 Use Node 22 for the new entries. The licence and source scanners do not need .NET SDK or PowerShell.
 Build, package-identity and native-reader lanes still use .NET and PowerShell 7. The retained
-PowerShell entries do not require Node; the C# harness still uses `retire-verification-fixture.ps1`
+PowerShell entries other than the privacy audit do not require Node; the C# harness still uses `retire-verification-fixture.ps1`
 and the metadata and stub readers keep their original contracts.
 
-A clone with local `core.hooksPath=scripts/githooks` keeps the legacy full-history hook when
-`coahuilite.privacyHookRuntime` is unset locally. Check the prerequisite with
-`node scripts/install-hooks.mjs --verify-only`; when authorized, run without that flag to switch
-only this clone to Node. The hook exits with the audit's status and ignores any global runtime key.
+A clone with local `core.hooksPath=scripts/githooks` uses Node for the privacy hook, regardless
+of any existing `coahuilite.privacyHookRuntime` setting. Check the hook path with
+`node scripts/install-hooks.mjs --verify-only`. The PowerShell privacy entry is a compatibility
+wrapper around the same Node implementation. The hook checks full history and changed Markdown
+in the actual outgoing Git push ranges (see [the privacy gate](push-privacy-gate.md)) and exits
+with the audit's status.
 
 The 1.6 layout is the default. `--target RimWorld17` selects the matching native build and
 `--target Dual` packages both if their source identities agree. `--build-root` selects the exact

@@ -174,15 +174,80 @@ function auditPublicDocs(o) {
   return ok;
 }
 
-function auditOutgoingDocs(range) {
+function auditOutgoingDocs(revisions) {
   let ok = true;
   // A later fix does not remove an earlier blob from the outgoing payload.
-  for (const rev of git(repoRoot, ['rev-list', range]).trim().split(/\s+/).filter(Boolean)) {
+  for (const rev of git(repoRoot, ['rev-list', ...revisions]).trim().split(/\s+/).filter(Boolean)) {
     const raw = git(repoRoot, ['diff-tree', '--root', '-m', '-r', '--no-renames', '--diff-filter=AMT',
       '--no-commit-id', '--raw', '--no-abbrev', '-z', rev]).split('\0');
     for (let i = 0; i < raw.length - 1; i += 2) {
       const [, mode, , blob] = raw[i].split(' ');
       if (regularMode(mode) && !auditDoc(raw[i + 1], blob, rev)) ok = false;
+    }
+  }
+  return ok;
+}
+
+// Compare endpoints without canonicalizing paths, usernames, ports, or protocols.
+function normalizeRemoteUrl(url) {
+  const stripSuffix = value => value.replace(/\/+$/, '').replace(/\.git$/, '').replace(/\/+$/, '');
+  const scheme = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(url);
+  if (scheme) {
+    const [, prefix, authority, rest] = scheme;
+    const hostStart = authority.lastIndexOf('@') + 1;
+    const host = authority.slice(hostStart).replace(/^(\[[^\]]+\]|[^:]+)/, s => s.toLowerCase());
+    // A repository suffix is not a hostname suffix or a query/fragment.
+    const endpoint = /[?#]/.test(rest) ? rest : stripSuffix(rest);
+    return prefix.toLowerCase() + authority.slice(0, hostStart) + host + endpoint;
+  }
+  // Git also accepts scp-style SSH addresses; do not interpret a drive path as a host.
+  if (/^[a-z]:/i.test(url)) return stripSuffix(url);
+  const scp = /^((?:[^@/:\\]+@)?)(\[[^\]]+\]|[^@/:\\]+):(.*)$/.exec(url);
+  return scp ? scp[1] + scp[2].toLowerCase() + ':' + stripSuffix(scp[3]) : stripSuffix(url);
+}
+
+function newRefExclusions(remote, pushUrl, ref) {
+  const fail = reason => {
+    throw new Error('Cannot determine outgoing range for ' + ref + ': ' + reason +
+      '. Use a named remote with matching fetch and push URLs, or after correcting the addresses run git fetch <remote> before retrying.');
+  };
+  let names, pushUrls, fetchUrl;
+  try {
+    names = git(repoRoot, ['remote']).split(/\r?\n/);
+  } catch {
+    fail('Git could not list named remotes');
+  }
+  if (!names.includes(remote)) fail('push target is not a named remote');
+  try {
+    pushUrls = git(repoRoot, ['remote', 'get-url', '--push', '--all', remote]).replace(/\r?\n$/, '').split(/\r?\n/);
+    fetchUrl = git(repoRoot, ['remote', 'get-url', remote]).replace(/\r?\n$/, '');
+  } catch {
+    fail('Git could not read the remote fetch and push addresses');
+  }
+  if (pushUrls.length !== 1 || !pushUrls[0]) fail('remote must have exactly one push URL');
+  if (normalizeRemoteUrl(pushUrls[0]) !== normalizeRemoteUrl(pushUrl)) fail('remote push URL differs from the hook URL');
+  if (!fetchUrl || normalizeRemoteUrl(fetchUrl) !== normalizeRemoteUrl(pushUrls[0])) fail('remote fetch and push URLs differ');
+  return ['--not', '--remotes=' + remote];
+}
+
+function auditPushRecords(remote, pushUrl, input) {
+  let ok = true;
+  let exclusions;
+  for (const line of input.split(/\r?\n/).filter(Boolean)) {
+    const record = /^([^\x00-\x20\x7f]+) ([0-9a-f]{40}|[0-9a-f]{64}) ([^\x00-\x20\x7f]+) ([0-9a-f]{40}|[0-9a-f]{64})$/i.exec(line);
+    if (!record || record[2].length !== record[4].length) {
+      throw new Error('Cannot determine outgoing range: malformed pre-push record.');
+    }
+    const [, , local, ref, previous] = record;
+    if (/^0+$/.test(local)) continue; // Deleting a ref sends no commits.
+    const revisions = /^0+$/.test(previous)
+      ? [local, ...(exclusions ??= newRefExclusions(remote, pushUrl, ref))]
+      : [previous + '..' + local];
+    console.log('pre-push: checking outgoing documents for ' + ref);
+    try {
+      if (!auditOutgoingDocs(revisions)) ok = false;
+    } catch {
+      throw new Error('Cannot determine outgoing range for ' + ref + ': Git could not resolve or read the commits.');
     }
   }
   return ok;
@@ -202,7 +267,7 @@ async function reportPrePush() {
       onStdoutChunk: (bytes) => process.stdout.write(bytes), collectStdout: false,
     });
     if (log.exitCode !== 0) throw new Error('Cannot report commits ahead of the configured upstream.');
-    if (!auditOutgoingDocs(range)) return false;
+    if (!auditOutgoingDocs([range])) return false;
   } else console.log('pre-push: no upstream configured; report all local commits manually');
   const tags = git(repoRoot, ['tag', '--list']).trim();
   console.log(tags ? 'pre-push: local tags; pushing a tag triggers Release CI\n' + tags : 'pre-push: no local tags');
@@ -244,7 +309,19 @@ async function auditLegacyRuntimeTokens(o) {
 }
 
 main(async () => {
-  const o = options(process.argv.slice(2), ['candidate-list'], ['full-history', 'pre-push', 'staged']);
+  const o = options(process.argv.slice(2), ['candidate-list', 'push-remote', 'push-url'], ['full-history', 'pre-push', 'staged']);
+  const hookPush = o['push-remote'] || o['push-url'];
+  if (hookPush && (!o['push-remote'] || !o['push-url'] || !o['full-history'] || o['pre-push'] || o.staged || o['candidate-list'])) {
+    throw new Error('Hook mode requires --push-remote, --push-url and --full-history without other review modes.');
+  }
+  // Only the hook mode consumes stdin; read it before launching Git children.
+  // The URL is required hook context, never printed (it may contain credentials).
+  const records = hookPush && fs.readFileSync(0, 'utf8');
+  if (hookPush) {
+    const shallow = git(repoRoot, ['rev-parse', '--is-shallow-repository']).trim();
+    if (shallow === 'true') throw new Error('Cannot determine outgoing range in a shallow repository; run git fetch --unshallow first.');
+    if (shallow !== 'false') throw new Error('Cannot determine outgoing range: Git could not establish whether this repository is shallow.');
+  }
   const result = await runPrivacyAudit({
     repoRoot,
     policy: config.privacy,
@@ -256,6 +333,7 @@ main(async () => {
   });
   if (!result.ok || !await auditLegacyRuntimeTokens(o) || !auditPublicDocs(o)) return 1;
   if (o['pre-push'] && !await reportPrePush()) return 1;
+  if (hookPush && !auditPushRecords(o['push-remote'], o['push-url'], records)) return 1;
   console.log('PRIVACY AUDIT CLEAN');
   return 0;
 });
