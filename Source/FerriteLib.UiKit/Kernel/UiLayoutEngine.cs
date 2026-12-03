@@ -588,16 +588,24 @@ internal sealed partial class UiLayoutEngine
         }
     }
 
+    /// <summary>PATCH3 item 2: outermost containing scroll viewport for the active editor, per pass.</summary>
+    private UiLayoutRect? passEditorScrollViewport;
+
     public void Draw(UiWidgetContext ctx, UiLayoutSnapshot snapshot, UiLayoutRect viewport, bool tieredEvents = false)
     {
         if (ctx == null) throw new ArgumentNullException(nameof(ctx));
         if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+        passEditorScrollViewport = null;
         tieredDraw = tieredEvents;
         regionDrawEnvironment = ctx;
         repaintDraw = ctx.Session.Input.Phase == UiFramePhase.Repaint;
         IUiExecution execution = ctx.Session.Execution;
         if (execution is IUiExecutionOwner owner) execution = owner.NativeOwner;
         displayIsolation = execution is IUiIsolatedPaint paint && paint.CanIsolatePaint ? paint : null;
+        // FL09-WAVE2A ruling 8②: within this engine walk (BeginElement scopes each entry), a modern pass
+        // routes the fit audit through the keyed dedup cache; independent UiTextRun.Draw/popup/draft calls
+        // outside the walk, and every non-modern pass, keep their per-request real measurement.
+        UiFitAudit.CompiledEntryScope = ctx.Session.ModernTrack;
 
         // One hit pass per draw: the previous pass's complete paint order becomes the stack input dispatch
         // reads, and this pass builds the next one as its elements draw.
@@ -624,7 +632,10 @@ internal sealed partial class UiLayoutEngine
                 contentScrollRevision = ctx.Session.ScrollRevision;
             }
             ctx.Session.SetContentInputLayers(contentLayers);
+            ctx.Controls.TakeCompositionWheelIfAnchored(ctx.Session); // PATCH3 item 2: after popup priority, before any BeginScrollView
             DrawEntries(lastEntries, 0, lastEntries.Count, ctx, new UiLayoutPoint(viewport.X, viewport.Y), null, UiLayoutPoint.Zero,ctx, null);
+            // PATCH3 item 2: publish this pass's editor scroll ownership for the next pass's wheel entry.
+            ctx.Session.ActiveEditorScrollViewport = ctx.Session.ActiveEditState != null ? passEditorScrollViewport : null;
             if (ctx.Session.IsActive) ctx.Session.EndHitPass();
         }
         catch
@@ -634,7 +645,7 @@ internal sealed partial class UiLayoutEngine
             ctx.Session.AbortHitPass();
             throw;
         }
-        finally { displayIsolation = null; }
+        finally { displayIsolation = null; UiFitAudit.CompiledEntryScope = false; }
     }
 
     private PageTable<UiPointerLayer> ProjectPointerLayers(UiWidgetContext ctx, UiLayoutRect viewport, UiLayoutRect? clip)
@@ -870,6 +881,57 @@ internal sealed partial class UiLayoutEngine
         float bottom = Math.Min(outer.Value.YMax, inner.YMax);
         return new UiLayoutRect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
     }
+
+    /// <summary>The entry's reliable window-space paint bounding box, or null when its bounds are unknown
+    /// and culling must not apply (custom widgets / undeclared overflow / non-clipping containers).</summary>
+    private static UiLayoutRect? ReliablePaintWindowBounds(PlacedEntry entry, UiLayoutRect drawRect, UiLayoutPoint origin)
+    {
+        var window = new UiLayoutRect(drawRect.X + origin.X, drawRect.Y + origin.Y, drawRect.Width, drawRect.Height);
+        if (entry.Region != null)
+        {
+            UiLayoutRect? declared = entry.Region.Display?.PaintClip;
+            if (!declared.HasValue) return null; // PaintClip == null stays the safe unknown boundary.
+            return new UiLayoutRect(window.X + declared.Value.X, window.Y + declared.Value.Y, declared.Value.Width, declared.Value.Height);
+        }
+        if (entry.Widget != null && !entry.IsContainer)
+            return UiPaintProven.WithinFrame(entry.Widget) ? window : null;
+        if (entry.Widget == null && IsScopedContainer(entry.ContainerKind)) return window; // children are clip-bound
+        return null;
+    }
+
+    /// <summary>
+    /// FL09-WAVE2A ruling 3: while an OS composition is active over a proxy-owned field, a wheel scroll
+    /// may not carry that field completely out of the effective viewport - the candidate window is not
+    /// clamped by 1.7 itself. The applied shift is limited so the active editor rect keeps at least one
+    /// unit inside the viewport; ordinary scrolling (no composition, no active proxy) passes through.
+    /// </summary>
+    /// <summary>
+    /// True when target is the container node itself or a descendant of it (upward Parent walk, no
+    /// allocation). PATCH3 item 2: scroll ownership/clamping only applies to containers whose subtree
+    /// carries the active editor, so unrelated sibling scrolls never freeze.
+    /// </summary>
+    private static bool IsNodeInside(UiNode container, UiNode? target)
+    {
+        for (UiNode? n = target; n != null; n = n.Parent) if (ReferenceEquals(n, container)) return true;
+        return false;
+    }
+
+    private static UiLayoutPoint ClampScrollAgainstActiveComposition(UiLayoutPoint from, UiLayoutPoint to, UiLayoutRect guardWindow, UiLayoutRect viewportWindow)
+    {
+        float dx = to.X - from.X, dy = to.Y - from.Y;
+        if (dx == 0f && dy == 0f) return from;
+        // PATCH3 item 2 (L5-B): keep the ENTIRE active editor rect inside the scroll viewport so the OS
+        // IME candidate window stays anchored to a fully visible field - no 1px sliver. A field taller or
+        // wider than the viewport, or already clipped at either edge, cannot be fully contained: defer the
+        // whole shift until the composition ends.
+        float xMin = guardWindow.XMax - viewportWindow.XMax, xMax = guardWindow.X - viewportWindow.X;
+        if (xMin > 0f || xMax < 0f || xMax < xMin) return from;
+        if (dx < xMin) dx = xMin; else if (dx > xMax) dx = xMax;
+        float yMin = guardWindow.YMax - viewportWindow.YMax, yMax = guardWindow.Y - viewportWindow.Y;
+        if (yMin > 0f || yMax < 0f || yMax < yMin) return from;
+        if (dy < yMin) dy = yMin; else if (dy > yMax) dy = yMax;
+        return new UiLayoutPoint(from.X + dx, from.Y + dy);
+    }
     private void DrawEntries(
         IReadOnlyList<PlacedEntry> entries,
         int start,
@@ -907,6 +969,24 @@ internal sealed partial class UiLayoutEngine
             // layer would otherwise cover its own children.
             UiLayoutPoint entryOrigin = entryCtx.WindowOrigin;
             ctx.Session.SetCurrentWindowOrigin(entryOrigin);
+
+            // FL09-WAVE2A (FL09-FLAT-TABLE, rulings 7①②): on a modern static repaint pass, drop the paint
+            // commit - and its paint-order hit marker - for entries whose RELIABLE paint bounds do not
+            // intersect the effective viewport at all. Reliable means: a built-in proven frame-internal
+            // (layout box), a region display carrying an explicit PaintClip, or a scoped container whose
+            // children are clip-bound. Unknown bounds (custom widgets, undeclared overflow) are never
+            // culled; the first pass whose viewport contains the entry commits paint again immediately.
+            bool modernCulled = false;
+            if (ctx.Session.ModernTrack && repaintDraw && ctx.Session.StaticPointerPass)
+            {
+                UiLayoutRect? reliable = ReliablePaintWindowBounds(entry, drawRect, entryOrigin);
+                modernCulled = reliable is UiLayoutRect bounds && !ctx.Session.IntersectsEffectiveClip(bounds);
+            }
+            if (modernCulled)
+            {
+                index += IsScopedContainer(entry.ContainerKind) ? Math.Max(1, entry.SubtreeCount) : 1;
+                continue;
+            }
             if (entry.Widget != null)
             {
                 ctx.Session.PushHitLayer(
@@ -1085,12 +1165,24 @@ internal sealed partial class UiLayoutEngine
             // Children draw in scroll-content-local coordinates; the popup/overlay pass later
             // draws outside BeginScrollView, so anchors must be converted to Host window space.
             UiLayoutPoint scopeWindowOrigin = ScopeWindowOrigin(outRect, nativeOrigin, windowOrigin);
+            // PATCH3 item 2: the walk enters the OUTERMOST containing scroll first; claim ownership once
+            // so nested scrolls cannot shrink the wheel-deferral test region.
+            if (ctx.Session.ModernTrack && passEditorScrollViewport == null && IsNodeInside(entry.Node, ctx.Session.ActiveEditNode))
+                passEditorScrollViewport = new UiLayoutRect(scopeWindowOrigin.X, scopeWindowOrigin.Y, outRect.Width, outRect.Height);
             UiLayoutRect? parentClip = ctx.Session.CurrentClip;
             ctx.Session.ConstrainClip(new UiLayoutRect(scopeWindowOrigin.X, scopeWindowOrigin.Y, outRect.Width, outRect.Height));
 
             try
             {
                 ctx.Session.Execution.Scroll(outRect, contentRect, scrollPosition, true, current => {
+                // FL09-WAVE2A ruling 3: with an active OS composition owning the proxy, a scroll inside this
+                // container may not carry the edited field out of view; the delta is limited instead (no
+                // fake chrome, no fake clamp). Without a composition the position is accepted verbatim.
+                if (ctx.Session.ModernTrack && ctx.Session.Input.Composing
+                    && IsNodeInside(entry.Node, ctx.Session.ActiveEditNode) // PATCH3: only the container that carries the editor
+                    && ctx.Session.ActiveEditorWindowRect is UiLayoutRect guard)
+                    current = ClampScrollAgainstActiveComposition(scrollPosition, current, guard,
+                        new UiLayoutRect(scopeWindowOrigin.X, scopeWindowOrigin.Y, outRect.Width, outRect.Height));
                 bool moved = scrollPosition != current;
                 scrollPosition = current;
                 ctx.Session.SetScrollPosition(entry.Node,current);

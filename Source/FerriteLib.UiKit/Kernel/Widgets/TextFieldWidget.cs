@@ -142,12 +142,14 @@ UiWidgetRegistry.Define(new UiWidgetDefinition(
         if (placeholder.Length == 0) return;
 
         float inset = ctx.Theme.Geometry.Spacing;
-        UiTextFonts.Label(ctx,            new UiLayoutRect(field.X + inset, field.Y, Math.Max(1f, field.Width - inset * 2f), field.Height),
+        // PATCH1 item 8: on the modern track the shell text leaves through the isolated paint outlet.
+        ctx.Controls.IsolatePaint(() => UiTextFonts.Label(ctx,
+            new UiLayoutRect(field.X + inset, field.Y, Math.Max(1f, field.Width - inset * 2f), field.Height),
             placeholder,
             ctx.Theme.Styles.Resolve(UiStatusTone.Neutral, UiEmphasis.Muted).Text,
             AtomVocabulary.TextFont(ctx),
             UiTextAnchor.MiddleLeft,
-            singleLine: !AtomVocabulary.ReadBool(spec, "Multiline", false));
+            singleLine: !AtomVocabulary.ReadBool(spec, "Multiline", false)));
     }
 
     /// <summary>

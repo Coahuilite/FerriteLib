@@ -15,7 +15,45 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
 #else
     , IUiIsolatedPaint
 #endif
+    , IUiFixedNativeSlots
+    , IUiEditorTextInsets
 {
+    // FL09-WAVE2A ruling 5 + PATCH1 item 2: STRICTLY constant per-pass native ID footprint = 2.
+    // Frame start reserves the capture-guard slot; the editor slot is consumed by the real
+    // TextField/TextArea call when a proxy draws, otherwise completed as a passive placeholder at
+    // frame end (never both, never neither). Reserve happens in UiHost.DrawFrame before dispatch;
+    // Complete happens after the draw walk, before EndFrame.
+    private static readonly UiControlKey FixedCaptureGuard = new UiControlKey("fl-fixed/capture-guard");
+    private static readonly UiControlKey FixedEditorIdle = new UiControlKey("fl-fixed/editor-idle");
+    private bool editorCalledThisPass;
+    UiControlKey IUiFixedNativeSlots.ReserveCaptureGuardSlot()
+    {
+        editorCalledThisPass = false;
+        PrepareControl(FixedCaptureGuard);
+        return FixedCaptureGuard;
+    }
+    void IUiFixedNativeSlots.NoteNativeEditorDrawn() => editorCalledThisPass = true;
+    void IUiFixedNativeSlots.CompleteFixedPassSlots()
+    {
+        if (!editorCalledThisPass) PrepareControl(FixedEditorIdle);
+        editorCalledThisPass = false;
+    }
+
+    // PATCH1 item 7 + PATCH2 item 3: the real editor-style text inner box, answered PER REQUESTED STYLE
+    // (a missing multiline style must report "not capable" so the caller falls back AND records the note).
+    bool IUiEditorTextInsets.HasEditorInsets(bool multiline)
+        => multiline ? Verse.Text.CurTextAreaStyle != null : Verse.Text.CurTextFieldStyle != null;
+    UiLayoutRect IUiEditorTextInsets.EditorTextInner(UiLayoutRect outer, bool multiline)
+    {
+        GUIStyle style = multiline ? Verse.Text.CurTextAreaStyle : Verse.Text.CurTextFieldStyle;
+        if (style == null) return outer; // defensive: callers gate on HasEditorInsets(multiline) first
+        RectOffset pad = style.padding;
+        Vector2 offset = style.contentOffset; // Real Unity surface on both game targets: contentOffset is a Vector2.
+        float left = (pad?.left ?? 0) + offset.x, right = (pad?.right ?? 0) + offset.x;
+        float top = (pad?.top ?? 0) + offset.y, bottom = (pad?.bottom ?? 0) + offset.y;
+        return new UiLayoutRect(outer.X + left, outer.Y + top, Math.Max(1f, outer.Width - left - right), Math.Max(1f, outer.Height - top - bottom));
+    }
+
 #if FER_RW17
     // Only the original region Paint promises it has no native operations or control names.
     // Unknown backends and all legacy Draw continue their synchronous native path.
@@ -155,6 +193,7 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
     public bool HasFocus(UiControlKey key) => GUI.GetNameOfFocusedControl() == FocusName(key);
     public void ReleaseFocus(UiControlKey key)
     {
+        if (focusedEdit == key) focusedEdit = null; // FL09-WAVE2A: the idle editor placeholder returns as soon as the proxy ends.
         if (HasFocus(key))
             GUI.FocusControl(null);
     }
@@ -172,7 +211,11 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
         {
             Verse.Text.Font = UiKitFonts.ToGameFont(request.Font);
             GUI.SetNextControlName(FocusName(request.Control));
-            if (request.Focus && !HasFocus(request.Control))
+            // PATCH1 item 3: pointer activation must NOT pre-call GUI.FocusControl - it would reset the
+            // native MouseDown selection anchor (Shift+drag). Only the programmatic focus path
+            // (semantic ops / held edit continuation) claims focus by name here. For pointer activation
+            // the raw, unconsumed MouseDown is passed straight to the native editor below.
+            if (request.Focus && !HasFocus(request.Control) && !request.PointerActivation)
                 GUI.FocusControl(FocusName(request.Control));
             if (HasFocus(request.Control))
                 focusedEdit = request.Control;
@@ -199,7 +242,15 @@ public sealed class VerseUiExecution : IUiExecution, IDisposable
                 GUI.contentColor = Colour(ink.Value);
             }
             string DrawEditor() => request.Multiline ? Verse.Widgets.TextArea(Rect(request.Rect), request.Text, !request.Writable) : Verse.Widgets.TextField(Rect(request.Rect), request.Text);
+            // PATCH1 item 2 + PATCH2 item 3: the real native editor call is the pass's editor-slot
+            // consumption (single contract entry, no dead interface member); frame-end completion must not
+            // add the idle placeholder after it.
+            ((IUiFixedNativeSlots)this).NoteNativeEditorDrawn();
             result = size.HasValue ? SizedEditor(request.Multiline, size.Value, DrawEditor) : DrawEditor();
+            // PATCH1 item 3: a pointer-activated editor claims keyboard control from the raw MouseDown
+            // inside the native call; record it as this execution's focused edit afterwards.
+            if (HasFocus(request.Control))
+                focusedEdit = request.Control;
         });
         bool consumed = Event.current?.type == EventType.Used;
         if (consumed)

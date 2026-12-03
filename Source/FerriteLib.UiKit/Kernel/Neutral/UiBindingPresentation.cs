@@ -93,6 +93,9 @@ public sealed class UiBindingPresentation : IDisposable
         if (calculations.ContainsKey("options:" + key)) SynchronizeKey("options:" + key);
     }
     internal void PrepareAll() { foreach (string key in calculations.Keys) SynchronizeKey(key); }
+    /// <summary>FL09-CLOSED-DROPDOWN: reads the last successfully captured presentation value without
+    /// triggering a synchronization; null when the key has never produced a value.</summary>
+    internal object? PeekCaptured(string key) => current.TryGetValue(key, out object? value) ? value : null;
     internal object? Read(string key, bool displayOnly = false)
     {
         if (disposed) throw new ObjectDisposedException(nameof(UiBindingPresentation));

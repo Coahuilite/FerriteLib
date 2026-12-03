@@ -54,6 +54,11 @@ public sealed partial class UiControls
 #if FER_DEV || FER_TOOLS
         string eventBefore = DiagnosticEventName();
 #endif
+        // FL09-WAVE2A ruling 5 (track A): a modern static pass carries no pointer/keyboard work, so the
+        // per-control funnel does not run - no native ID is taken, no eligibility is read, no request can
+        // exist. Any real event, live capture, open popup or active edit leaves the pass non-static and
+        // the original per-target sequence executes verbatim.
+        if (session.ModernClosedDomain && session.StaticPointerPass) return default;
         UiControlKey allocatedControl = GetControlId(target.Node + "\u001f" + target.TargetScope + "\u001f" + target.Part + "\u001f" + target.GetHashCode());
         bool owns = session.Interactions.CaptureOwner?.Equals(target) == true;
         bool sameNativeOwner = ReferenceEquals(session.OwnedHotControlOwner, node) || (node.Id.IsNone && session.OwnedHotControlOwner == null);

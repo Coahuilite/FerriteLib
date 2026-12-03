@@ -84,7 +84,15 @@ internal sealed partial class DropdownWidget : IUiWidget, IUiMeasureParticipant,
     public IEnumerable<UiPointerRegion> PointerRegions(UiWidgetContext ctx, UiLayoutRect bounds)
     {
         UiLayoutRect field = ResolveField(bounds, ctx);
-        yield return new UiPointerRegion(field, UiChoiceSource.Read(ctx.Bindings, spec,ctx.Translation).Count > 0);
+        // FL09-CLOSED-DROPDOWN: the trigger region declares only its rectangle and a lightweight HasChoices
+        // qualification. When the captured representation is available, presence is a cached count; the
+        // full UiChoiceSource.Read (whole option list + every label) is no longer materialized here. Sources
+        // with no cached representation fall back to the original full read for the qualification only.
+        bool hasChoices;
+        if (spec.Choices.Count > 0) hasChoices = true;
+        else if (ctx.Bindings.BindingOwner.TryChoiceCount(UiChoiceSource.ChoiceKey(spec), out int count)) hasChoices = count > 0;
+        else hasChoices = UiChoiceSource.Read(ctx.Bindings, spec, ctx.Translation).Count > 0;
+        yield return new UiPointerRegion(field, hasChoices);
     }
 
     public void Draw(UiLayoutRect rect, UiWidgetContext ctx)
@@ -94,18 +102,34 @@ internal sealed partial class DropdownWidget : IUiWidget, IUiMeasureParticipant,
         string key = ReadBindKey();
         UiValueEndpoint endpoint = ctx.Bindings.Value(key);
         object? current = endpoint.Read();
-        var choices = UiChoiceSource.Read(ctx.Bindings, spec,ctx.Translation);
-        var values = new List<object?>(choices.Count);
-        foreach (var choice in choices)
-            values.Add(choice.Value);
-        ctx.Node.Selection = UiValueBehavior.Observe(values, current, _ => endpoint.Writable);
-        if (choices.Count == 0)
+        // FL09-CLOSED-DROPDOWN (ruling 8③): while the menu stays closed, the display comes from the
+        // lightweight summary - the current selection's caption and index - over the captured (static
+        // spec rows) or presentation-cached (choice bindings) representation. No option list is copied
+        // and no per-option label is translated on a closed pass. Sources that cannot answer cheaply
+        // take the original full read verbatim. Opening materializes the full list at the open moment.
+        bool openBefore = ctx.Session.IsPopupOpen(key, ctx.Node);
+        IReadOnlyList<UiChoice<object?>>? choices = null;
+        string display;
+        if (!openBefore && TryClosedSummary(ctx, current, out display, out UiSelectionObservation observation))
         {
-            OptionHelp.Publish(ctx, OptionHelp.SinkKey(spec), "");
-            if (ctx.Session.IsPopupOpen(key, ctx.Node)) ctx.Session.ClosePopup();
-            return;
+            ctx.Node.Selection = observation;
         }
-        string display = FindChoiceText(choices, current), label = ReadLabel(ctx);
+        else
+        {
+            choices = UiChoiceSource.Read(ctx.Bindings, spec,ctx.Translation);
+            var values = new List<object?>(choices.Count);
+            foreach (var choice in choices)
+                values.Add(choice.Value);
+            ctx.Node.Selection = UiValueBehavior.Observe(values, current, _ => endpoint.Writable);
+            if (choices.Count == 0)
+            {
+                OptionHelp.Publish(ctx, OptionHelp.SinkKey(spec), "");
+                if (ctx.Session.IsPopupOpen(key, ctx.Node)) ctx.Session.ClosePopup();
+                return;
+            }
+            display = FindChoiceText(choices, current);
+        }
+        string label = ReadLabel(ctx);
         UiLayoutRect field = ResolveField(rect, ctx, label);
         ctx.Controls.DropdownButton(field, key, ctx, ctx.Node.Id.Key);
         if (!ctx.Session.IsActive)
@@ -115,13 +139,18 @@ internal sealed partial class DropdownWidget : IUiWidget, IUiMeasureParticipant,
         retained.Capture(ctx, (r, c) => PaintLabelledField(r, ResolveField(r, c, label), display, selected, c, label));
         if (ctx.Session.IsPopupOpen(key, ctx.Node) && ctx.Session.OpenPopupAnchor.HasValue)
         {
+            // The open state (including an open that just happened on this pass) materializes the full
+            // option list once and only for the duration of the menu.
+            if (choices == null)
+                choices = UiChoiceSource.Read(ctx.Bindings, spec, ctx.Translation);
+            var openChoices = choices;
             UiLayoutRect anchor = ctx.Session.OpenPopupAnchor.Value;
             ctx.Session.RegisterPopupDraw(() =>
             {
-                int hover = UiPopup.DrawChoices(UiTextFonts.PopupRect(ctx, anchor, choices.Count, ctx.Session.HostViewport), key, ctx, choices, current, v => endpoint.TryWrite(v), endpoint.Writable);
+                int hover = UiPopup.DrawChoices(UiTextFonts.PopupRect(ctx, anchor, openChoices.Count, ctx.Session.HostViewport), key, ctx, openChoices, current, v => endpoint.TryWrite(v), endpoint.Writable);
                 if(!ctx.Session.IsActive)return;
-                bool hovered = hover >= 0 && hover < choices.Count && ctx.Session.IsPopupOpen(key, ctx.Node);
-                string help = hovered ? choices[hover].HelpRef : "";
+                bool hovered = hover >= 0 && hover < openChoices.Count && ctx.Session.IsPopupOpen(key, ctx.Node);
+                string help = hovered ? openChoices[hover].HelpRef : "";
                 OptionHelp.Publish(ctx, OptionHelp.SinkKey(spec), help, popup: true);
                 string topic = help.Length > 0 ? help : hovered && spec.TryGetAttribute("HelpRef", out string general) ? general : "";
                 if (topic.Length > 0) ctx.Session.PublishHelp(ctx.Node, topic);
@@ -129,6 +158,42 @@ internal sealed partial class DropdownWidget : IUiWidget, IUiMeasureParticipant,
         }
         else
             OptionHelp.Publish(ctx, OptionHelp.SinkKey(spec), "");
+    }
+
+    /// <summary>Closed-state summary probe: static spec rows answer directly; choice bindings answer from
+    /// the presentation-captured list. False means "no cached representation" - the caller then performs
+    /// the original full read. Presence is explicit: an empty option set still answers (with -1/missing).</summary>
+    private bool TryClosedSummary(UiWidgetContext ctx, object? current, out string display, out UiSelectionObservation observation)
+    {
+        display = "";
+        observation = default;
+        if (spec.Choices.Count > 0)
+        {
+            // PATCH1 item 5 (P2-5): selectability follows the endpoint writability exactly like the
+            // binding path below and the baseline Observe(selectable: _ => endpoint.Writable) - a
+            // read-only static choice list must not report selectable rows.
+            bool staticWritable = ctx.Bindings.IsWritable(UiChoiceSource.ValueKey(spec));
+            for (int i = 0; i < spec.Choices.Count; i++)
+                if (Equals(spec.Choices[i].Value, current))
+                {
+                    display = UiChoiceSource.Label(spec.Choices[i], ctx.Translation);
+                    observation = new UiSelectionObservation(i, staticWritable);
+                    return true;
+                }
+            observation = new UiSelectionObservation(-1, false);
+            display = current?.ToString() ?? "";
+            return true;
+        }
+        if (!ctx.Bindings.BindingOwner.TryChoiceSummary(UiChoiceSource.ChoiceKey(spec), current, ctx.Translation, out UiChoiceSummary summary)) return false;
+        if (!ctx.Bindings.BindingOwner.TryChoiceCount(UiChoiceSource.ChoiceKey(spec), out int count)) return false;
+        if (count == 0) return false; // PATCH1 item 6 (P2-6): the empty list falls back to the baseline
+            // full-read path, whose count==0 branch publishes the empty option help, closes this element's
+            // own popup and returns BEFORE any field box is painted - an empty dropdown never shows a box.
+        // The binding writability gate mirrors the original Observe(selectable: _ => endpoint.Writable).
+        bool writable = ctx.Bindings.IsWritable(UiChoiceSource.ValueKey(spec));
+        observation = new UiSelectionObservation(summary.Index, !summary.Missing && writable);
+        display = summary.Missing ? current?.ToString() ?? "" : summary.Caption;
+        return true;
     }
 
     private UiSliderLayout? SharedLabelLayout(UiWidgetContext ctx, float width, string? capturedLabel = null) => ctx.Node?.SharedLabelWidth > 0 ? UiSliderLayout.Measure(capturedLabel ?? ReadLabel(ctx), width, UiTextFonts.For(ctx, AtomVocabulary.TextFont(ctx)), UiElementProperties.DensityOf(ctx.Theme), ctx.Node.SharedLabelWidth) : null;

@@ -135,7 +135,18 @@ public sealed partial class UiBindings : IUiBindingAccess
         /// <summary>The value type those choices declare, or null when this is not a choices list.</summary>
         public virtual Type? ChoiceValueType => null;
 public virtual IReadOnlyList<UiChoice<object?>> ChoicePrefix(object list,int maximum,out int count){count=0;throw new InvalidOperationException("This binding is not a choice source.");}
-    public virtual IReadOnlyList<UiChoice<object?>> Choices(object list) => throw new InvalidOperationException("This binding is not a choice source.");    }
+    public virtual IReadOnlyList<UiChoice<object?>> Choices(object list) => throw new InvalidOperationException("This binding is not a choice source.");
+
+        // FL09-CLOSED-DROPDOWN: optional cheap closed-state probes over an ALREADY-CAPTURED representation.
+        // Descriptors that cannot answer cheaply keep returning false; the caller then reads the full list,
+        // which is the verbatim pre-Wave-2A behavior.
+        public virtual bool TryCountFromCaptured(object captured, out int count) { count = 0; return false; }
+        public virtual bool TrySummaryFromCaptured(object captured, object? current, IUiTranslation translation, out UiChoiceSummary summary)
+        {
+            summary = default;
+            return false;
+        }
+    }
 
     private sealed class OptionsDescriptor<T> : OptionsDescriptor
     {
