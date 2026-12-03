@@ -8,6 +8,17 @@ Use the [Working protocol / Local map](MEMORY.md#local-map) when taking or resum
 - [Specification](docs/specification.md) and [API tiers](docs/api-tiers.md) define the promise. The selected adapter's source, configuration and actual caller establish implementation; history and examples do not change the contract.
 - [LESSONS](LESSONS.md) and [build and verification](docs/build-and-debug.md) guide task-scoped checks. Claim real-page validation only for the wired caller and conditions actually observed.
 
+### Skill timing (`work-like-a-magpie`)
+
+| Moment | Use first |
+|---|---|
+| Feedback, an issue, a proposal, or an external patch needs scoping | `scope-change` |
+| About to amend an authoritative spec or plugin rules, before editing | `gate-spec-merge` (seal `ΔSpec` off-repo; a dedicated delta worktree is recommended) |
+| Need the real running path, or taking over someone's unfinished work | `trace-subsystem` |
+| Signing off a change, or evidence was supplemented after a conditional approval | `verify-change` (return to the original or an equivalent new reviewer to re-decide) |
+| Before implementing, committing, pushing, releasing, or closing out a handoff | `curate-project-memory` (match each [LESSONS](LESSONS.md) entry's applicability conditions first) |
+| The same failure must be stopped mechanically on everyday commands | `build-regression-gate` |
+
 ## Identity and layers
 
 FerriteLib (`coahuilite.ferritelib`, MPL-2.0) is a RimWorld prerequisite mod. The active `0.9.x` line supports RimWorld **1.6/net472** and **1.7/net10.0**. Each game selects one matching `<game-version>/Assemblies/FerriteLib.UiKit.dll`; Neutral is not a game payload. The 0.8/1.6 maintenance contract is independent. Use current 1.7 APIs/namespaces without pinning a game patch number.
