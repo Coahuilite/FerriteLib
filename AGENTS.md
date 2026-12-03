@@ -8,6 +8,17 @@ Use the [Working protocol / Local map](MEMORY.md#local-map) when taking or resum
 - [Specification](docs/specification.md) and [API tiers](docs/api-tiers.md) define the promise. The selected adapter's source, configuration and actual caller establish implementation; history and examples do not change the contract.
 - [LESSONS](LESSONS.md) and [build and verification](docs/build-and-debug.md) guide task-scoped checks. Claim real-page validation only for the wired caller and conditions actually observed.
 
+### Skill timing (`work-like-a-magpie`)
+
+| Moment | Use first |
+|---|---|
+| Feedback, an issue, a proposal, or an external patch needs scoping | `scope-change` |
+| About to amend an authoritative spec or plugin rules, before editing | `gate-spec-merge` (seal `ΔSpec` off-repo; a dedicated delta worktree is recommended) |
+| Need the real running path, or taking over someone's unfinished work | `trace-subsystem` |
+| Signing off a change, or evidence was supplemented after a conditional approval | `verify-change` (return to the original or an equivalent new reviewer to re-decide) |
+| Before implementing, committing, pushing, releasing, or closing out a handoff | `curate-project-memory` (match each [LESSONS](LESSONS.md) entry's applicability conditions first) |
+| The same failure must be stopped mechanically on everyday commands | `build-regression-gate` |
+
 ## Identity and layers
 
 FerriteLib (`coahuilite.ferritelib`, MPL-2.0) is a RimWorld prerequisite mod. The active `0.9.x` line supports RimWorld **1.6/net472** and **1.7/net10.0**. Each game selects one matching `<game-version>/Assemblies/FerriteLib.UiKit.dll`; Neutral is not a game payload. The 0.8/1.6 maintenance contract is independent. Use current 1.7 APIs/namespaces without pinning a game patch number.
@@ -68,8 +79,10 @@ The [developer-tools contract](docs/openspec/specs/contracts/developer-tools/spe
 
 Use [build guidance](docs/build-and-debug.md) and the [0.9 target guide](docs/development/0.9/tools.md). Preserve default net472/1.6, explicit RimWorld17 and Neutral entries; stage the actual target or Dual. One target does not certify the other. Normal Release includes dormant FER_TOOLS, FER_TEST is for existing harness builds only, and legacy FER_DEV keeps its own conditions.
 
-- Use the Node script entry points for new work (Node 22 in CI) and pwsh 7 for PowerShell scripts and native metadata readers, including child processes. Never invoke Windows PowerShell 5.x. Retained PowerShell entries and the default hook for an existing clone do not require Node.
+- Use the Node script entry points for new work (Node 22 in CI) and pwsh 7 for PowerShell scripts and native metadata readers, including child processes. Never invoke Windows PowerShell 5.x. The privacy audit has a single Node implementation; its retained PowerShell compatibility entry and the default pre-push hook require Node. Other retained PowerShell entries do not require Node.
 - Select relevant existing checks; no new unit tests, cases or equivalent probes. Reuse valid evidence. Stub/headless success does not establish actual game lifecycle, input, drawing or end-to-end acceptance.
+- When verifying an opt-in feature such as `ExperimentalModernPipeline`, enable it at the wired caller and exercise that path. Report default-off and opt-in coverage separately; neither a default-off run nor an offline harness certifies the opt-in caller.
+- Before staging or publishing Markdown edits, run `node scripts/privacy-audit.mjs` (or the pwsh 7 compatibility wrapper `pwsh -NoProfile -File scripts/privacy-audit.ps1`, which invokes Node). The audit checks tracked working files; use `--candidate-list` for new files or `--staged` for index contents. The installed pre-push hook checks changed Markdown in each actual outgoing commit, including new remote refs and multiple refs. It blocks shallow clones outright and requires a named remote with a single push URL matching the hook URL and its fetch address for new refs; see the [privacy gate](docs/push-privacy-gate.md) for recovery and tracking-ref limits. Manual `--pre-push` / `-PrePush` still checks the configured upstream range when present. These document rules apply forward; the existing full-history privacy checks retain their scope.
 - Keep target/configuration outputs isolated and serialize shared stub/staging writers. Never overwrite a held carrier to verify it. `scripts/export-carrier.mjs` and the retained `scripts/export-carrier.ps1` are explicit Release delivery actions, not checks. Read assembly metadata in a child process or copy to avoid locks; committed HEAD does not identify dirty input, and a docs-only commit does not rebuild a held stage.
 - Use byte integrity for held deliveries, not ordinary document reads or runtime behavior. Preserve the published 0.8 load path and canonical stubs, the named closed-set and content/licence checks, measured package configuration and channel identity rules. Consumers select an explicit supported artifact and never ship a second FL DLL.
 
@@ -83,5 +96,5 @@ Root `HANDOFF.md` is locally ignored and only for a one-time handoff with an act
 
 - This repository stands alone. Another repository is read-only, and only when the maintainer names it for the session; writing requires explicit authorization. Local commits follow task authorization. Remote configuration, push, tag, release and registry publication also require explicit maintainer authorization.
 - No personal absolute paths, tokens, private log excerpts, `PublishedFileId.txt` values or sibling-checkout references in tracked files. Transcribe checkable consumer evidence; include a public permalink where available.
-- Before push, run `node scripts/privacy-audit.mjs --full-history` (or the retained `pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory`) over the complete reachable range per the [privacy gate](docs/push-privacy-gate.md). Privacy success is not build, gameplay or release acceptance.
+- Before push, run `node scripts/privacy-audit.mjs --full-history` (or the Node-backed pwsh 7 compatibility wrapper `pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory`) over the complete reachable range per the [privacy gate](docs/push-privacy-gate.md). Privacy success is not build, gameplay or release acceptance.
 - Scripts write inside the repository by default; an explicitly authorized same-volume `FERRITE_RETIRE_ROOT` may receive retained outputs and recovery manifests. Keep build and package artifacts under `dist/`; no script copies, links or junctions anything into `Mods/`.

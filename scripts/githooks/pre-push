@@ -1,15 +1,10 @@
 #!/bin/sh
-# An unset local runtime key preserves the legacy no-Node entry.
+if ! command -v node >/dev/null 2>&1; then
+    echo "pre-push: Node.js is required for the privacy audit; node was not found on PATH." >&2
+    exit 1
+fi
 root=$(git rev-parse --show-toplevel) || exit 1
-runtime=$(git config --local --get coahuilite.privacyHookRuntime)
-config_code=$?
-case "$config_code:$runtime" in
-    1:) pwsh -NoProfile -File "$root/scripts/privacy-audit.ps1" -FullHistory < /dev/null ;;
-    0:node) node "$root/scripts/privacy-audit.mjs" --full-history < /dev/null ;;
-    *)
-        echo "pre-push: invalid local coahuilite.privacyHookRuntime; expected node or an unset key." >&2
-        exit 2 ;;
-esac
+node "$root/scripts/privacy-audit.mjs" --full-history --push-remote="$1" --push-url="$2"
 code=$?
 if [ "$code" -ne 0 ]; then
     echo "pre-push: privacy audit failed (exit $code); push blocked." >&2

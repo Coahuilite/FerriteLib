@@ -19,3 +19,11 @@
    - **Information Axiom (Axiom 2):** Compare simplicity, state footprint, and reliability only among designs that satisfy Axiom 1.
    - **Time-dependent complexity:** Replace fixed-cap clear-all caches, unbounded counters, and non-monotonic hash revisions with immutable capability snapshots, monotonic version tokens, or bounded periodic reinitialization.
 4. **Change OpenSpec first, refactor cleanly, then re-run Steps 1–2.** Prepublication breaking changes authorized by the maintainer still pass through formal OpenSpec deltas before code edits. Favor explicit interface/constructor dependency inversion and dual-target-compatible modern C# features to eliminate reflection probing and hidden coupling, while respecting `public-authoring` boundaries unless explicitly amended. After dual-target (`1.6/net472` and `1.7/net10.0`) verification, recover the as-built spec again to confirm zero unintended drift.
+
+## When an approved delta is ready to merge
+
+Use the recovery loop above when the question is “What does this implementation do, and how should we classify the differences?” A routine fix that restores the existing promise needs evidence from its affected caller, not a spec merge.
+
+When merging an **approved change to the promise**, seal the authoritative baseline and approved delta (`DeltaSpec`) before implementation. Give a blind observer the baseline and candidate in a physically separate checkout or snapshot, without the delta, implementation notes or expected results. Have the observer record the differences visible at the affected entries (`DeltaObs`) before revealing the approved delta.
+
+Reconcile both directions: `DeltaSpec − DeltaObs` identifies approved behavior still missing or unobserved; `DeltaObs − DeltaSpec` identifies changes outside the approval. Hold the merge until both are resolved. Fix a defect in the implementation; route a proposed change in intent for separate approval rather than expanding the sealed delta to fit the result.

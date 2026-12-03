@@ -121,9 +121,10 @@ node scripts/verify-local.mjs --pack-dev
 node scripts/privacy-audit.mjs --full-history
 ```
 
-The original PowerShell 7 entry points remain callable without Node. Clones with an existing
-`scripts/githooks` hook path keep the PowerShell audit until explicitly switched with
-`node scripts/install-hooks.mjs`. Run the full-history audit before any push.
+The original PowerShell 7 entry points other than the privacy audit remain callable without
+Node. The privacy audit is implemented only in Node; its PowerShell compatibility wrapper and
+the installed `scripts/githooks` pre-push hook both require Node. The hook checks the actual
+outgoing Markdown changes as well as full history. Run the full-history audit before any push.
 
 | Document | Purpose |
 | --- | --- |

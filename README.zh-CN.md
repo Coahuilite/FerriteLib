@@ -99,7 +99,7 @@ UiHost ──────── 一个页面的组合入口：采用定义、同
 ```powershell
 pwsh -NoProfile -File scripts/verify-local.ps1                  # 门禁套件：测试、双配置构建、载荷、无内容、许可、身份
 pwsh -NoProfile -File scripts/verify-local.ps1 -PackDev         # 另外暂存 dist/dev/FerriteLib（不产生归档）
-pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory    # 完整历史隐私门禁，任何 push 之前执行
+pwsh -NoProfile -File scripts/privacy-audit.ps1 -FullHistory    # 完整历史隐私门禁（转调 Node），任何 push 之前执行
 ```
 
 | 文档 | 用途 |
